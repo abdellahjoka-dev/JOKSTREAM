@@ -176,9 +176,10 @@ function App() {
     try{engineRef.current?.destroy();}catch{}
     engineRef.current=null;
 
-    // Prefer native HLS wherever the browser supports it (especially iPhone/iPad Safari).
-    // MSE-based MPEG-TS playback can expose audio while failing to decode/render video on iOS.
-    const nativeHls=video.canPlayType('application/vnd.apple.mpegurl')||video.canPlayType('application/x-mpegURL');
+    // Keep native HLS for Apple devices only. Some Android browsers report HLS support
+    // but Tuliprox's HLS conversion path can fail; Android should use the known-good MPEG-TS engine.
+    const isAppleDevice=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+    const nativeHls=isAppleDevice&&Boolean(video.canPlayType('application/vnd.apple.mpegurl')||video.canPlayType('application/x-mpegURL'));
     if(nativeHls){
       video.src=hlsUrl;
       video.load();
