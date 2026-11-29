@@ -170,7 +170,7 @@ function App() {
       setVisibleChannelLimit(n=>Math.max(n,channels.length+normalized.length));
     }catch(e){setNotice('Could not load more channels. '+e.message);}
     finally{setLoadingMoreChannels(false);}
-  },[channelPage,hasMoreChannels,loadingMoreChannels,channels.length]);
+  },[channelPage,hasMoreChannels,loadingMoreChannels,channels.length,channelTotal]);
   useEffect(()=>{loadHome();},[loadHome]);
   useEffect(()=>{if(section==='Movies')loadBrowse('movie',1);if(section==='Series')loadBrowse('tv',1);if(section==='Live TV'&&!channels.length)loadChannels();},[section]);
   useEffect(()=>()=>{try{engineRef.current?.destroy();}catch{}},[]);
