@@ -161,7 +161,7 @@ function App() {
     }
   },[group,channelQuery]);
   useEffect(()=>{loadHome();},[loadHome]);
-  useEffect(()=>{if(section==='Movies')loadBrowse('movie',1);if(section==='Series')loadBrowse('tv',1);if(section==='Live TV'&&!channels.length)loadChannels({page:1,append:false,categoryId:'All',query:''});},[section]);
+  useEffect(()=>{if(section==='Movies')loadBrowse('movie',1);if(section==='Series')loadBrowse('tv',1);},[section]);
   useEffect(()=>{if(section!=='Live TV')return;const timer=setTimeout(()=>loadChannels({page:1,append:false,categoryId:group,query:channelQuery}),300);return()=>clearTimeout(timer);},[group,channelQuery,section]);
   useEffect(()=>()=>{try{engineRef.current?.destroy();}catch{}},[]);
   const openPlayer=(item,s=1,e=1)=>{setSelected(null);setPlayer({...item,season:s,episode:e});};
