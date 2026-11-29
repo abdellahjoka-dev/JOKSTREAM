@@ -14,7 +14,18 @@
 .more:after{content:'';position:absolute;inset:0;transform:translateX(-130%);background:linear-gradient(100deg,transparent,#ffd21f25,transparent);transition:transform .55s;}
  .more:hover{color:#fff;border-color:#ffd21f;box-shadow:0 0 18px #ffd21f44,0 5px 18px -10px #ffd21f;transform:translateY(-2px);}
 .more:hover:after{transform:translateX(130%)}
-.live-layout{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.9fr);gap:18px;align-items:start;margin-top:24px}
+.live-layout{display:grid;grid-template-columns:1fr;gap:14px;align-items:start;margin-top:24px}
+.live-browser{display:grid;grid-template-columns:minmax(150px,.72fr) minmax(0,2fr);gap:14px;align-items:stretch}
+.live-tabs{grid-column:1/-1;margin-bottom:0}
+#playlist-groups{display:flex!important;flex-direction:column;flex-wrap:nowrap;gap:7px;margin:0;max-height:360px;overflow:auto;padding:2px 5px 2px 1px}
+.playlist-chip{width:100%;text-align:left;border-radius:8px;padding:12px 11px;font-size:11px;font-weight:750;display:flex;justify-content:space-between;align-items:center}
+.playlist-chip:after{content:'›';font-size:17px;color:#777}
+.channel-pane{min-width:0;border-left:1px solid #ffffff12;padding-left:13px}
+.channel-list{grid-template-columns:repeat(3,minmax(0,1fr));max-height:360px}
+.channel-list .channel{min-height:62px}
+.channel-list .channel.selected{background:#ffd21f12;border-color:#ffd21f;box-shadow:0 0 14px #ffd21f28}
+#channel-list-title{font-size:14px}
+@media(max-width:760px){.live-layout{grid-template-columns:1fr}.live-player-card{order:0}.live-browser{order:1;grid-template-columns:minmax(100px,.78fr) minmax(0,1.7fr);gap:8px;padding:10px}.live-tabs{grid-column:1/-1}.channel-pane{padding-left:8px}.channel-list{grid-template-columns:repeat(2,minmax(0,1fr));max-height:390px}.playlist-chip{font-size:10px;padding:11px 8px}.channel-list .channel{padding:8px;gap:7px}.channel-list .channel strong{font-size:9px}.channel-list .channel small{font-size:8px}.channel-list .channel-logo{width:30px;height:30px;flex:0 0 30px}}
 .live-player-card,.live-browser{background:linear-gradient(145deg,#15171b,#0d0f12);border:1px solid #ffffff16;border-radius:13px;padding:14px;box-shadow:0 8px 26px #0005}
 .live-screen{aspect-ratio:16/9;background:radial-gradient(ellipse at center,#252319,#050505 70%);border:1px solid #ffd21f4a;border-radius:9px;display:grid;place-items:center;position:relative;overflow:hidden;box-shadow:0 0 22px #ffd21f12}
 .live-screen .play-big{width:54px;height:54px;font-size:19px}
@@ -49,10 +60,9 @@
   <div class="live-player-actions"><button onclick="switchChannel(-1)">‹ Previous</button><button onclick="switchChannel(1)">Next ›</button><button onclick="toggleLiveFullscreen()">⛶ Fullscreen</button></div>
  </div>
  <div class="live-browser">
-  <div class="live-tabs"><button class="live-tab active" id="tab-all" onclick="setLiveMode('all')">All Channels</button><button class="live-tab" id="tab-playlists" onclick="setLiveMode('groups')">Playlists / Groups</button></div>
-  <div id="playlist-groups" class="playlist-list" style="display:none"></div>
-  <div class="section-head" style="margin:0 0 10px"><h2 id="channel-list-title">All Channels</h2><small id="channel-count"></small></div>
-  <div class="channel-list" id="all-channels"></div>
+  <div class="live-tabs"><button class="live-tab active" id="tab-all" onclick="setLiveMode('all')">ALL CHANNELS</button><button class="live-tab" id="tab-playlists" onclick="setLiveMode('groups')">PLAYLISTS</button></div>
+  <div class="playlist-pane"><div class="section-head" style="margin:0 0 9px"><h2>PLAYLISTS</h2></div><div id="playlist-groups" class="playlist-list"></div></div>
+  <div class="channel-pane"><div class="section-head" style="margin:0 0 9px"><h2 id="channel-list-title">All Channels</h2><small id="channel-count"></small></div><div class="channel-list" id="all-channels"></div></div>
  </div>
 </div></section>
 <section id="movies" class="page content"><h1 class="page-title">Movies</h1><div class="sub">Find your next favourite story.</div><div class="catalog-filters"><select id="movie-genre" aria-label="Filter by genre" onchange="applyCatalogFilters('movie')"><option value="all">All genres</option></select><select id="movie-studio" aria-label="Filter by production company" onchange="applyCatalogFilters('movie')"><option value="all">All companies</option></select><button class="more" onclick="resetCatalogFilters('movie')">Reset filters</button><small id="movie-result-count"></small></div><div class="cards" id="movie-page"></div></section>
@@ -158,8 +168,17 @@ function initCatalogFilters(type){let data=type==='movie'?movies:series;let genr
 function applyCatalogFilters(type){let data=type==='movie'?movies:series;let g=document.getElementById(type+'-genre').value;let c=document.getElementById(type+'-studio').value;let filtered=data.filter(x=>(g==='all'||(x.genres||[]).includes(g))&&(c==='all'||x.studio===c));fill(type+'-page',filtered,type);document.getElementById(type+'-result-count').textContent=filtered.length+' titles found'}
 function resetCatalogFilters(type){document.getElementById(type+'-genre').value='all';document.getElementById(type+'-studio').value='all';applyCatalogFilters(type)}
 initCatalogFilters('movie');initCatalogFilters('series');
-function channelMarkup(c){return '<div class="channel" onclick="openChannel(\''+c.name+'\')"><div class="channel-logo">'+c.logo+'</div><div><strong>'+c.name+'</strong><small>'+c.group+' · Live</small></div></div>'}
-document.getElementById('home-channels').innerHTML=channels.slice(0,4).map(channelMarkup).join('');document.getElementById('all-channels').innerHTML=channels.map(channelMarkup).join('');
+function channelMarkup(c,i){return '<div class="channel '+(i===liveIndex?'selected':'')+'" onclick="selectLiveChannel('+channels.indexOf(c)+')"><div class="channel-logo">'+c.logo+'</div><div><strong>'+c.name+'</strong><small>'+c.category+' · LIVE</small></div></div>'}
+document.getElementById('home-channels').innerHTML=channels.slice(0,4).map((c,i)=>channelMarkup(c,i)).join('');
+function renderLiveBrowser(){const groups=['All',...new Set(channels.map(c=>c.group))];document.getElementById('playlist-groups').innerHTML=groups.map(g=>'<button class="playlist-chip '+(activeGroup===g?'active':'')+'" onclick="selectPlaylist(\''+g+'\')">'+(g==='All'?'All Channels':g)+'</button>').join('');const filtered=activeGroup==='All'?channels:channels.filter(c=>c.group===activeGroup);document.getElementById('channel-list-title').textContent=activeGroup==='All'?'All Channels':activeGroup;document.getElementById('channel-count').textContent=filtered.length+' CHANNELS';document.getElementById('all-channels').innerHTML=filtered.map(c=>channelMarkup(c,channels.indexOf(c))).join('')}
+function selectPlaylist(group){activeGroup=group;renderLiveBrowser();const first=channels.findIndex(c=>group==='All'||c.group===group);if(first>=0)selectLiveChannel(first)}
+function selectLiveChannel(index){if(index<0||index>=channels.length)return;liveIndex=index;const c=channels[index];document.getElementById('live-current-name').textContent=c.name;document.getElementById('live-current-group').textContent=c.group+' · '+c.category;document.getElementById('live-screen-label').textContent='JOKSTREAM · '+c.name+' · LIVE PREVIEW';document.getElementById('live-play').textContent='▶';renderLiveBrowser()}
+function setLiveMode(mode){liveMode=mode;document.getElementById('tab-all').classList.toggle('active',mode==='all');document.getElementById('tab-playlists').classList.toggle('active',mode==='groups');if(mode==='all')selectPlaylist('All');else{const first=channels[liveIndex];selectPlaylist(first?first.group:'All')}}
+function switchChannel(step){const filtered=activeGroup==='All'?channels:channels.filter(c=>c.group===activeGroup);if(!filtered.length)return;const local=filtered.findIndex(c=>channels.indexOf(c)===liveIndex);const next=filtered[(local+step+filtered.length)%filtered.length];selectLiveChannel(channels.indexOf(next))}
+function showChannelPicker(){document.querySelector('.live-browser').scrollIntoView({behavior:'smooth',block:'center'})}
+function toggleLiveFullscreen(){const el=document.getElementById('live-screen');if(!document.fullscreenElement&&el.requestFullscreen)el.requestFullscreen();else if(document.exitFullscreen)document.exitFullscreen()}
+document.getElementById('live-screen-label').id='live-screen-label';
+renderLiveBrowser();selectLiveChannel(0);
 function openTitle(id,type){currentType=type;currentTitle=(type==='series'?series:movies).find(x=>x.id===id);if(!currentTitle)return;selectedSeason=0;document.getElementById('modal-img').src=posterBase+currentTitle.image;document.getElementById('modal-title').textContent=currentTitle.title;document.getElementById('modal-type').textContent=type==='series'?'SERIES DETAILS':'MOVIE DETAILS';document.getElementById('modal-meta').innerHTML='<span class="rating">★ '+currentTitle.rating+'</span><span>'+currentTitle.year+'</span><span>'+(type==='series'?'TV Series':'Feature Film')+'</span>';document.getElementById('modal-desc').textContent=currentTitle.desc;let controls=document.getElementById('series-controls');if(type==='series'){controls.innerHTML='<div class="season-bar"><strong style="font-size:12px">Episodes</strong><select class="season-select" id="season-select" onchange="changeSeason(this.value)">'+currentTitle.seasons.map((s,i)=>'<option value="'+i+'">'+s.name+'</option>').join('')+'</select></div><div class="episodes" id="episodes"></div>';renderEpisodes()}else{controls.innerHTML=''}document.getElementById('modal-watch').style.display=type==='series'?'none':'inline-block';document.getElementById('modal-watch').onclick=()=>startPlayer(currentTitle.title+' — Full Movie');document.getElementById('modal').classList.add('open')}
 function changeSeason(value){selectedSeason=Number(value);renderEpisodes()}
 function renderEpisodes(){let list=currentTitle.seasons[selectedSeason].episodes;document.getElementById('episodes').innerHTML=list.map((ep,i)=>'<button class="episode" onclick="startPlayer(\''+currentTitle.title.replace(/'/g,'')+' · '+currentTitle.seasons[selectedSeason].name+' · Episode '+(i+1)+'\')"><img src="'+posterBase+currentTitle.image+'" alt=""><span><strong>Episode '+(i+1)+' · '+ep+'</strong><small>▶ Play episode · 42 min</small></span></button>').join('')}
