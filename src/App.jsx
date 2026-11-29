@@ -211,7 +211,6 @@ function App() {
         if(cachedRows.some(x=>x.categoryName==='Other'))names.push('Other');
         setGroups(['All',...names]);
       }
-      setLiveLoading(false);
       const missing=[];
       for(let p=1;p<=totalPages;p++)if(!pageMap.has(p))missing.push(p);
       const failed=[];
