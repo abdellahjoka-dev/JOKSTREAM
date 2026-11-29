@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Hls from 'hls.js';
 import {
   Play, Search, House, Radio, Clapperboard, Tv, Bookmark, ChevronRight,
   Star, X, Plus, Check, Flame, Crown, Menu, LoaderCircle, ArrowLeft,
@@ -82,6 +83,7 @@ function App() {
   const [liveLoading,setLiveLoading]=useState(false);
   const [liveStatus,setLiveStatus]=useState('Ready');
   const [networkProfile,setNetworkProfile]=useState('Detecting connection');
+  const [peerCount,setPeerCount]=useState(0);
   const [visibleChannelLimit,setVisibleChannelLimit]=useState(120);
   const videoRef=useRef(null);
   const engineRef=useRef(null);
@@ -155,81 +157,157 @@ function App() {
   useEffect(()=>{
     if(!activeChannel||!videoRef.current)return;
     const video=videoRef.current;
-    let disposed=false,retryTimer=null,retries=0,nativeFallback=false;
+    let disposed=false,retryTimer=null,retries=0,hls=null,p2pEnabled=false,peerCountNow=0;
     const connection=navigator.connection||navigator.mozConnection||navigator.webkitConnection;
     const effectiveType=String(connection?.effectiveType||'').toLowerCase();
     const downlink=Number(connection?.downlink||0);
-    const slowNetwork=!!connection?.saveData||/2g|slow-2g/.test(effectiveType)||(downlink>0&&downlink<2);
-    const profile=slowNetwork?'Low bandwidth · larger buffer':(downlink>=8?'Fast connection · lean buffer':'Balanced buffer');
+    const rtt=Number(connection?.rtt||0);
+    const saveData=!!connection?.saveData;
+    const weakNetwork=saveData||/2g|slow-2g/.test(effectiveType)||(downlink>0&&downlink<2);
+    const p2pEligible=!saveData&&effectiveType==='4g'&&downlink>=5&&(!rtt||rtt<250)&&!!window.RTCPeerConnection&&!!window.MediaSource;
+    const uploadEligible=p2pEligible&&downlink>=8&&(!rtt||rtt<120);
+    const profile=weakNetwork?'Low bandwidth · P2P off':p2pEligible?(uploadEligible?'Fast link · P2P assist + share':'Good link · P2P receive only'):(downlink>=5?'Balanced · HTTP adaptive':'Conservative buffer');
     setNetworkProfile(profile);
+    setPeerCount(0);
     setLiveStatus('Connecting');
     const tsUrl=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.ts';
     const hlsUrl=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.m3u8';
-    const destroyEngine=()=>{try{engineRef.current?.destroy();}catch{}engineRef.current=null;};
-    const startNative=()=>{
-      if(disposed)return;
-      if(video.canPlayType('application/vnd.apple.mpegurl')){
-        nativeFallback=true;setLiveStatus('Trying HLS fallback');
-        video.src=hlsUrl;video.load();
-        video.play().catch(()=>setLiveStatus('Tap the video to start playback'));
-      }else{
-        setLiveStatus('Stream reconnecting');
-        retryTimer=setTimeout(()=>startMpegTs(),3500);
-      }
-    };
+    const destroyHls=()=>{try{hls?.destroy();}catch{}hls=null;engineRef.current=null;};
     const startMpegTs=()=>{
       if(disposed)return;
-      destroyEngine();
-      if(!window.mpegts||!window.mpegts.isSupported()){startNative();return;}
-      nativeFallback=false;
-      setLiveStatus(retries?'Recovering stream · attempt '+retries:'Loading live stream');
-      const stashKB=slowNetwork?512:(downlink>=8?192:320);
+      destroyHls();
+      try{engineRef.current?.destroy();}catch{}
+      engineRef.current=null;
+      if(!window.mpegts||!window.mpegts.isSupported()){
+        setLiveStatus('This browser cannot play the available stream format');
+        return;
+      }
+      setLiveStatus(retries?'Recovering direct stream · attempt '+retries:'Using direct live stream');
+      const stashKB=weakNetwork?640:(downlink>=8?192:320);
       const engine=window.mpegts.createPlayer({type:'mpegts',isLive:true,url:tsUrl},{
-        enableWorker:true,
-        enableStashBuffer:true,
-        stashInitialSize:stashKB*1024,
-        liveBufferLatencyChasing:true,
-        liveBufferLatencyMaxLatency:8,
-        liveBufferLatencyMinRemain:2,
-        autoCleanupSourceBuffer:true,
-        autoCleanupMaxBackwardDuration:60,
-        autoCleanupMinBackwardDuration:30,
-        fixAudioTimestampGap:true
+        enableWorker:true,enableStashBuffer:true,stashInitialSize:stashKB*1024,
+        liveBufferLatencyChasing:true,liveBufferLatencyMaxLatency:8,liveBufferLatencyMinRemain:2,
+        autoCleanupSourceBuffer:true,autoCleanupMaxBackwardDuration:60,
+        autoCleanupMinBackwardDuration:30,fixAudioTimestampGap:true
       });
       engineRef.current=engine;
       engine.attachMediaElement(video);
       engine.on(window.mpegts.Events.ERROR,()=>{
         if(disposed)return;
-        destroyEngine();
-        if(retries<2){
-          retries+=1;
-          setLiveStatus('Connection interrupted · recovering');
-          retryTimer=setTimeout(()=>startMpegTs(),1200*retries);
-        }else startNative();
+        if(retries<2){retries++;setLiveStatus('Direct stream interrupted · reconnecting');retryTimer=setTimeout(startMpegTs,1400*retries);}
+        else setLiveStatus('Stream unavailable · try another channel');
       });
       engine.load();
       engine.play().catch(()=>setLiveStatus('Tap the video to start playback'));
     };
-    const onPlaying=()=>setLiveStatus('Playing smoothly');
-    const onWaiting=()=>setLiveStatus('Buffering · adapting');
+    const startHls=async()=>{
+      if(disposed)return;
+      if(!Hls.isSupported()){startMpegTs();return;}
+      setLiveStatus(p2pEligible?'Starting HLS · preparing peer network':'Starting adaptive HLS');
+      let HlsPlayer=Hls, p2pConfig=null;
+      if(p2pEligible){
+        try{
+          const {HlsJsP2PEngine}=await import('p2p-media-loader-hlsjs');
+          if(disposed)return;
+          HlsPlayer=HlsJsP2PEngine.injectMixin(Hls);
+          p2pEnabled=true;
+          p2pConfig={
+            core:{
+              swarmId:'jokstream-live-'+String(activeChannel.id),
+              isP2PDisabled:false,
+              isP2PUploadDisabled:!uploadEligible,
+              simultaneousHttpDownloads:2,
+              simultaneousP2PDownloads:uploadEligible?2:1,
+              p2pMaxPeers:uploadEligible?4:2,
+              httpDownloadInitialTimeoutMs:0,
+              highDemandTimeWindow:12,
+              httpDownloadTimeWindow:3000,
+              p2pDownloadTimeWindow:6000,
+              p2pNotReceivingBytesTimeoutMs:1800,
+              httpNotReceivingBytesTimeoutMs:3000,
+              p2pErrorRetries:1,
+              httpErrorRetries:3,
+              announceTrackers:[
+                'wss://tracker.novage.com.ua',
+                'wss://tracker.webtorrent.dev',
+                'wss://tracker.openwebtorrent.com'
+              ]
+            },
+            onHlsJsCreated(instance){
+              const engine=instance.p2pEngine;
+              if(!engine?.addEventListener)return;
+              engine.addEventListener('onPeerConnect',()=>{
+                if(disposed)return;
+                peerCountNow=Math.min(4,peerCountNow+1);
+                setPeerCount(peerCountNow);
+                setLiveStatus('P2P assisting playback');
+              });
+              engine.addEventListener('onPeerClose',()=>{
+                if(disposed)return;
+                peerCountNow=Math.max(0,peerCountNow-1);
+                setPeerCount(peerCountNow);
+                if(!peerCountNow)setLiveStatus('HLS playing · waiting for peers');
+              });
+              engine.addEventListener('onTrackerError',()=>{
+                if(!disposed&&!peerCountNow)setLiveStatus('HLS playing · peer network unavailable');
+              });
+            }
+          };
+        }catch{
+          p2pEnabled=false;
+          HlsPlayer=Hls;
+          setLiveStatus('Adaptive HLS · peer engine unavailable');
+        }
+      }
+      if(disposed)return;
+      try{
+        const config={
+          enableWorker:true,lowLatencyMode:false,backBufferLength:30,
+          maxBufferLength:weakNetwork?24:18,
+          maxMaxBufferLength:weakNetwork?36:30,
+          maxBufferSize:weakNetwork?48*1000*1000:32*1000*1000,
+          manifestLoadingTimeOut:12000,manifestLoadingMaxRetry:2,
+          levelLoadingTimeOut:12000,fragLoadingTimeOut:15000,fragLoadingMaxRetry:3,
+          ...(p2pConfig?{p2p:p2pConfig}:{})
+        };
+        hls=new HlsPlayer(config);
+        engineRef.current=hls;
+        hls.on(Hls.Events.ERROR,(_event,data)=>{
+          if(disposed||!data?.fatal)return;
+          if(data.type===Hls.ErrorTypes.NETWORK_ERROR&&retries<2){
+            retries++;setLiveStatus('HLS network retry · '+retries);hls.startLoad();
+          }else if(data.type===Hls.ErrorTypes.MEDIA_ERROR&&retries<2){
+            retries++;setLiveStatus('Recovering video decoder');hls.recoverMediaError();
+          }else{
+            setLiveStatus('Switching to direct stream for stability');startMpegTs();
+          }
+        });
+        hls.on(Hls.Events.MANIFEST_PARSED,()=>{
+          if(disposed)return;
+          setLiveStatus(p2pEnabled?'HLS ready · P2P enabled':'Adaptive HLS ready');
+          video.play().catch(()=>setLiveStatus('Tap the video to start playback'));
+        });
+        hls.attachMedia(video);
+        hls.loadSource(hlsUrl);
+      }catch{startMpegTs();}
+    };
+    const onPlaying=()=>{if(!disposed&&!peerCountNow)setLiveStatus(p2pEnabled?'Playing · peer network ready':'Playing smoothly');};
+    const onWaiting=()=>setLiveStatus('Buffering · adapting stream');
     const onStalled=()=>setLiveStatus('Network stalled · recovering');
-    const onVideoError=()=>{if(nativeFallback&&!disposed)setLiveStatus('HLS fallback unavailable');};
     video.addEventListener('playing',onPlaying);
     video.addEventListener('waiting',onWaiting);
     video.addEventListener('stalled',onStalled);
-    video.addEventListener('error',onVideoError);
-    startMpegTs();
+    startHls();
     return()=>{
       disposed=true;
       if(retryTimer)clearTimeout(retryTimer);
       video.removeEventListener('playing',onPlaying);
       video.removeEventListener('waiting',onWaiting);
       video.removeEventListener('stalled',onStalled);
-      video.removeEventListener('error',onVideoError);
-      destroyEngine();
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
+      destroyHls();
+      try{engineRef.current?.destroy();}catch{}
+      engineRef.current=null;
+      video.pause();video.removeAttribute('src');video.load();
     };
   },[activeChannel]);
   const filteredChannels=useMemo(()=>channels.filter(c=>(group==='All'||c.categoryName===group)&&c.name.toLowerCase().includes(channelQuery.toLowerCase())),[channels,group,channelQuery]);
@@ -255,7 +333,7 @@ function App() {
         <section className="spotlight-strip"><div><span className="eyebrow">JOKSTREAM SPOTLIGHT</span><h2>Live moments. One destination.</h2><p>Jump into the live channel lineup.</p></div><button className="gold-button" onClick={()=>go('Live TV')}><Radio size={17}/> Open Live TV</button></section>
       </>}
       {(section==='Movies'||section==='Series')&&<><div className="page-title"><span className="eyebrow">BROWSE COLLECTION</span><h1>{section}</h1><p>Only titles confirmed in the connected video catalogue are shown.</p></div><div className="poster-grid">{items.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>{loading&&<div className="loading"><LoaderCircle className="spin"/> Loading catalogue…</div>}<div className="load-more"><button className="outline-button" disabled={loading} onClick={()=>loadBrowse(section==='Movies'?'movie':'tv',page+1,true)}>Load More <ChevronRight size={17}/></button></div></>}
-      {section==='Live TV'&&<><div className="page-title"><span className="eyebrow">LIVE BROADCAST</span><h1>Live TV</h1><p>Browse your channel lineup and switch channels without leaving the player.</p></div><div className="live-layout"><section className="live-player"><div className="live-screen">{activeChannel?<video ref={videoRef} controls playsInline autoPlay/>:<div className="live-placeholder"><Radio size={42}/><h3>Select a channel</h3><p>Your live stream will appear here.</p></div>}</div><div className="live-now"><div><span className="live-dot"/> {activeChannel?'LIVE NOW':'READY'}</div><h2>{activeChannel?.name||'JOKSTREAM Live'}</h2>{activeChannel&&<small className="live-status">{liveStatus} · {networkProfile}</small>}</div></section><aside className="channel-panel"><div className="channel-panel-head"><h3>Channels <span>{channels.length}</span></h3><button className="icon-button" onClick={loadChannels} disabled={liveLoading}><RefreshCw size={17}/></button></div><label className="channel-search"><Search size={16}/><input value={channelQuery} onChange={e=>setChannelQuery(e.target.value)} placeholder="Find a channel"/></label><div className="group-tabs">{groups.map(g=><button key={g} className={group===g?'chosen':''} onClick={()=>setGroup(g)}>{g}</button>)}</div><div className="channel-list">{visibleChannels.map(ch=><button key={ch.id} className={activeChannel?.id===ch.id?'selected-channel':''} onClick={()=>playChannel(ch)}><span className="channel-logo">{ch.logo?<img src={ch.logo} loading="lazy"/>:<Radio size={18}/>}</span><span>{ch.name}<small>{ch.categoryName}</small></span><Play size={15}/></button>)}{filteredChannels.length>visibleChannelLimit&&<button className="outline-button channel-more" onClick={()=>setVisibleChannelLimit(n=>n+120)}>Show more channels ({filteredChannels.length-visibleChannelLimit} remaining)</button>}</div></aside></div>{liveLoading&&<div className="loading"><LoaderCircle className="spin"/> Loading channels…</div>}</>}
+      {section==='Live TV'&&<><div className="page-title"><span className="eyebrow">LIVE BROADCAST</span><h1>Live TV</h1><p>Browse your channel lineup and switch channels without leaving the player.</p></div><div className="live-layout"><section className="live-player"><div className="live-screen">{activeChannel?<video ref={videoRef} controls playsInline autoPlay/>:<div className="live-placeholder"><Radio size={42}/><h3>Select a channel</h3><p>Your live stream will appear here.</p></div>}</div><div className="live-now"><div><span className="live-dot"/> {activeChannel?'LIVE NOW':'READY'}</div><h2>{activeChannel?.name||'JOKSTREAM Live'}</h2>{activeChannel&&<small className="live-status">{liveStatus} · {networkProfile}{peerCount>0?' · '+peerCount+' peers':''}</small>}</div></section><aside className="channel-panel"><div className="channel-panel-head"><h3>Channels <span>{channels.length}</span></h3><button className="icon-button" onClick={loadChannels} disabled={liveLoading}><RefreshCw size={17}/></button></div><label className="channel-search"><Search size={16}/><input value={channelQuery} onChange={e=>setChannelQuery(e.target.value)} placeholder="Find a channel"/></label><div className="group-tabs">{groups.map(g=><button key={g} className={group===g?'chosen':''} onClick={()=>setGroup(g)}>{g}</button>)}</div><div className="channel-list">{visibleChannels.map(ch=><button key={ch.id} className={activeChannel?.id===ch.id?'selected-channel':''} onClick={()=>playChannel(ch)}><span className="channel-logo">{ch.logo?<img src={ch.logo} loading="lazy"/>:<Radio size={18}/>}</span><span>{ch.name}<small>{ch.categoryName}</small></span><Play size={15}/></button>)}{filteredChannels.length>visibleChannelLimit&&<button className="outline-button channel-more" onClick={()=>setVisibleChannelLimit(n=>n+120)}>Show more channels ({filteredChannels.length-visibleChannelLimit} remaining)</button>}</div></aside></div>{liveLoading&&<div className="loading"><LoaderCircle className="spin"/> Loading channels…</div>}</>}
       {section==='My List'&&<><div className="page-title"><span className="eyebrow">YOUR COLLECTION</span><h1>My List</h1><p>Titles you have saved for later.</p></div>{filteredSaved.length?<div className="poster-grid">{filteredSaved.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>:<div className="empty-state"><Bookmark size={35}/><h3>Your list is waiting</h3><p>Save a movie or series to find it here.</p></div>}</>}
       {search&&section==='Home'&&<section className="search-results"><div className="section-head"><h2>Search results</h2></div>{searchResults.length?<div className="poster-row">{searchResults.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>:<p className="muted">Search within the latest loaded catalogue.</p>}</section>}
       {notice&&<div className="notice"><Info size={17}/>{notice}</div>}
