@@ -45,6 +45,31 @@ async function writeLiveRecord(record){
   });
 }
 
+const sortPlaylistGroups = names => {
+  const countryNames = new Set([
+    'uk','united kingdom','britain','england','scotland','wales','ireland',
+    'canada','mexico','brazil','argentina','chile','colombia','peru',
+    'france','germany','italy','spain','portugal','netherlands','belgium',
+    'switzerland','austria','poland','turkey','greece','russia','ukraine',
+    'morocco','algeria','tunisia','egypt','libya','saudi arabia','uae',
+    'united arab emirates','qatar','kuwait','bahrain','oman','iraq','jordan',
+    'lebanon','syria','palestine','israel','india','pakistan','bangladesh',
+    'indonesia','malaysia','thailand','vietnam','philippines','japan',
+    'south korea','korea','china','australia','new zealand','south africa',
+    'nigeria','ghana','kenya'
+  ]);
+  const bucket = name => {
+    const n=String(name||'').trim().toLowerCase();
+    if (/^(usa|u\\.s\\.a\\.?|us|united states|america)(\\b|\\s|[-_])/.test(n) || /\\b(usa|united states)\\b/.test(n)) return 0;
+    if (/\\b(sports?|bein|espn|fox sports|sky sports|sport tv|dazn)\\b/.test(n)) return 1;
+    if (countryNames.has(n) || Array.from(countryNames).some(country=>n===country+' channels'||n.startsWith(country+' ')||n.startsWith(country+' -'))) return 2;
+    return 3;
+  };
+  return Array.from(new Set(names.filter(Boolean))).sort((a,b)=>{
+    const priority=bucket(a)-bucket(b);
+    return priority || String(a).localeCompare(String(b),undefined,{sensitivity:'base'});
+  });
+};
 const readStore = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } };
 const titleOf = x => x?.title || x?.name || 'Untitled';
 const yearOf = x => String(x?.release_date || x?.first_air_date || x?.year || '').slice(0,4);
@@ -209,9 +234,9 @@ function App() {
       const cachedRows=mergeRows([...pageMap.values()].filter(record=>Number(record.page)<=totalPages));
       if(cachedRows.length){
         setChannels(cachedRows);
-        const names=Array.from(new Set(cachedRows.map(x=>x.categoryName).concat(Array.from(categoryMap.values())))).filter(x=>x&&x!=='Other').sort();
+        const names=Array.from(new Set(cachedRows.map(x=>x.categoryName).concat(Array.from(categoryMap.values())))).filter(x=>x&&x!=='Other');
         if(cachedRows.some(x=>x.categoryName==='Other'))names.push('Other');
-        setGroups(['All',...names]);
+        setGroups(['All',...sortPlaylistGroups(names)]);
       }
       const missing=[];
       for(let p=1;p<=totalPages;p++)if(!pageMap.has(p))missing.push(p);
@@ -230,7 +255,7 @@ function App() {
             return sortChannels(Array.from(byId.values()));
           });
           const extraNames=Array.from(new Set(additions.map(x=>x.categoryName))).filter(x=>x&&x!=='Other');
-          if(extraNames.length)setGroups(prev=>Array.from(new Set([...prev,...extraNames])).sort((a,b)=>a==='All'?-1:b==='All'?1:a.localeCompare(b)));
+          if(extraNames.length)setGroups(prev=>['All',...sortPlaylistGroups([...prev.filter(x=>x!=='All'),...extraNames])]);
         }
       }
       if(failed.length)setLiveError('Could not load '+failed.length+' channel pages ('+failed.join(', ')+'). Your loaded channels are saved; retry will request only the missing pages.');
