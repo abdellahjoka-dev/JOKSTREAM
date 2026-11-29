@@ -217,7 +217,7 @@ function App() {
       const engine=window.mpegts.createPlayer({type:'mpegts',isLive:true,url},{enableWorker:true,enableStashBuffer:true,stashInitialSize:128});
       engineRef.current=engine;engine.attachMediaElement(video);engine.load();engine.play().catch(()=>setNotice('Tap the video to start playback.'));
     }else{
-      video.src=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.m3u8';
+      video.src=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.ts';
       video.play().catch(()=>setNotice('Tap the video to start playback.'));
     }
     return()=>{try{engineRef.current?.destroy();engineRef.current=null;}catch{}};
