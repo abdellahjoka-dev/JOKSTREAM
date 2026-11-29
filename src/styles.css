@@ -7,3 +7,5 @@
 /* Keep the live channel pagination control visible below the scrollable list. */
 .channel-list{min-height:120px;max-height:250px;flex:1}.channel-panel .channel-more{width:100%;margin-top:8px;flex-shrink:0}
 @media(max-width:900px){.channel-list{max-height:220px}}
+
+.channel-progress{color:#999;font-size:10px;padding:0 2px 8px;line-height:1.4}.channel-empty{color:#999;text-align:center;font-size:12px;padding:20px}.channel-panel .channel-more{background:#ffffff08;border:1px solid var(--line);border-radius:7px;color:var(--gold);padding:9px;font-size:11px}
