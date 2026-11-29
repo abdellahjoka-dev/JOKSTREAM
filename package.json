@@ -14,10 +14,10 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "lucide-react": "^0.468.0",
-    "hls.js": "^1.6.15",
+    "hls.js": "^1.7.4",
     "p2p-media-loader-hlsjs": "^4.0.0"
   },
   "devDependencies": {
-    "vite-plugin-node-polyfills": "^0.24.0"
+    "vite-plugin-node-polyfills": "^0.28.0"
   }
 }
