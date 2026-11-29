@@ -164,8 +164,9 @@ function App() {
     const downlink=Number(connection?.downlink||0);
     const rtt=Number(connection?.rtt||0);
     const saveData=!!connection?.saveData;
+    const p2pTrackers=String(import.meta.env.VITE_P2P_TRACKERS||'wss://tracker.novage.com.ua,wss://tracker.webtorrent.dev,wss://tracker.openwebtorrent.com').split(',').map(x=>x.trim()).filter(x=>/^wss:\/\//i.test(x));
     const weakNetwork=saveData||/2g|slow-2g/.test(effectiveType)||(downlink>0&&downlink<2);
-    const p2pEligible=!saveData&&effectiveType==='4g'&&downlink>=5&&(!rtt||rtt<250)&&!!window.RTCPeerConnection&&!!window.MediaSource;
+    const p2pEligible=!saveData&&effectiveType==='4g'&&downlink>=5&&(!rtt||rtt<250)&&!!window.RTCPeerConnection&&!!window.MediaSource&&p2pTrackers.length>0;
     const uploadEligible=p2pEligible&&downlink>=8&&(!rtt||rtt<120);
     const profile=weakNetwork?'Low bandwidth · P2P off':p2pEligible?(uploadEligible?'Fast link · P2P assist + share':'Good link · P2P receive only'):(downlink>=5?'Balanced · HTTP adaptive':'Conservative buffer');
     setNetworkProfile(profile);
@@ -228,11 +229,7 @@ function App() {
               httpNotReceivingBytesTimeoutMs:3000,
               p2pErrorRetries:1,
               httpErrorRetries:3,
-              announceTrackers:[
-                'wss://tracker.novage.com.ua',
-                'wss://tracker.webtorrent.dev',
-                'wss://tracker.openwebtorrent.com'
-              ]
+              announceTrackers:p2pTrackers
             },
             onHlsJsCreated(instance){
               const engine=instance.p2pEngine;
