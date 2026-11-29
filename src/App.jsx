@@ -128,51 +128,69 @@ function App() {
   },[]);
   const loadChannels=useCallback(async()=>{
     setLiveLoading(true);setNotice('');setLiveError('');
+    const normalize=(rows,categoryMap)=>rows.map(x=>{
+      const categoryId=String(x.category_id??x.categoryId??'');
+      return {
+        id:String(x.stream_id??x.id??x.streamId??''),
+        name:x.name||x.title||'Channel',
+        categoryId,
+        categoryName:x.category_name||x.categoryName||categoryMap.get(categoryId)||'Other',
+        logo:x.stream_icon||x.streamIcon||x.logo||''
+      };
+    }).filter(x=>x.id);
+    const sortChannels=rows=>rows.sort((a,b)=>a.categoryName.localeCompare(b.categoryName)||a.name.localeCompare(b.name));
+    const fetchPage=async page=>{
+      let data;
+      try{data=await json(API+'/api/catalog?kind=live&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});}
+      catch{data=await json(API+'/api?action=get_live_streams&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});}
+      if(data.ok===false||!Array.isArray(data.items))throw new Error(data.error||'Invalid channel page '+page);
+      return data;
+    };
     try{
-      const all=[];
-      let first, catalogError;
-      try{first=await json(API+'/api/catalog?kind=live&page=1&limit=100',{signal:AbortSignal.timeout(20000)});}catch(e){catalogError=e;}
-      if(!first||!Array.isArray(first.items)){
-        try{first=await json(API+'/api?action=get_live_streams&page=1&limit=100',{signal:AbortSignal.timeout(20000)});}catch(e){throw new Error('Both live catalog routes failed: '+(e?.message||catalogError?.message||'network error'));}
+      const first=await fetchPage(1);
+      let categories=Array.isArray(first.categories)?first.categories:[];
+      if(!categories.length){
+        try{const c=await json(API+'/api?action=get_live_categories&page=1&limit=500',{signal:AbortSignal.timeout(15000)});categories=c.items||[];}catch{}
       }
-      if(first.ok===false)throw new Error(first.error||'The IPTV gateway rejected the channel request.');
-      if(!Array.isArray(first.items))throw new Error('The IPTV gateway returned an unexpected channel-list format.');
-      if(!Array.isArray(first.categories)){
-        try{const c=await json(API+'/api?action=get_live_categories&page=1&limit=500',{signal:AbortSignal.timeout(15000)});first.categories=c.items||[];}catch{first.categories=[];}
-      }
-      const categoryMap=new Map((first.categories||[]).map(c=>[String(c.category_id??c.categoryId??''),c.category_name||c.name||'Other']));
-      all.push(...(first.items||[]));
-      const totalPages=Math.ceil(Number(first.total||all.length)/100);
-      for(let p=2;p<=totalPages;p+=6){
-        const batch=await Promise.all(Array.from({length:Math.min(4,totalPages-p+1)},async(_,i)=>{
-          const page=p+i;
-          try{return await json(API+'/api/catalog?kind=live&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});}
-          catch{return await json(API+'/api?action=get_live_streams&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});}
-        }));
-        batch.forEach(d=>{if(d.ok===false||!Array.isArray(d.items))throw new Error(d.error||'A channel page could not be loaded.');});
-        batch.forEach(d=>all.push(...(d.items||[])));
-      }
-      const normalized=all.map(x=>{
-        const categoryId=String(x.category_id??x.categoryId??'');
-        return {
-          id:String(x.stream_id??x.id??x.streamId??''),
-          name:x.name||x.title||'Channel',
-          categoryId,
-          categoryName:x.category_name||x.categoryName||categoryMap.get(categoryId)||'Other',
-          logo:x.stream_icon||x.streamIcon||x.logo||''
-        };
-      }).filter(x=>x.id).sort((a,b)=>a.categoryName.localeCompare(b.categoryName)||a.name.localeCompare(b.name));
-      const names=Array.from(new Set(normalized.map(x=>x.categoryName))).filter(x=>x!=='Other').sort();
-      if(normalized.some(x=>x.categoryName==='Other'))names.push('Other');
-      setChannels(normalized);
+      const categoryMap=new Map(categories.map(c=>[String(c.category_id??c.categoryId??''),c.category_name||c.name||'Other']));
+      const initial=sortChannels(normalize(first.items,categoryMap));
+      if(!initial.length)throw new Error('The IPTV gateway returned zero live channels.');
+      setChannels(initial);
       setVisibleChannelLimit(120);
+      const names=Array.from(new Set(initial.map(x=>x.categoryName).concat(Array.from(categoryMap.values())))).filter(x=>x&&x!=='Other').sort();
+      if(initial.some(x=>x.categoryName==='Other'))names.push('Other');
       setGroups(['All',...names]);
       setGroup('All');
-      if(!normalized.length)throw new Error('The IPTV gateway returned zero live channels.');
-      setLiveError('');
-    }catch(e){const message='Live TV service unavailable. '+e.message;setLiveError(message);setNotice(message);}
-    finally{setLiveLoading(false);}
-  },[]);
+      setActiveChannel(current=>current||initial[0]);
+      setLiveLoading(false);
+
+      // Continue loading the remaining catalogue in small batches. A failed page
+      // does not discard channels already received and does not stop later pages.
+      const totalPages=Math.ceil(Number(first.total||initial.length)/100);
+      let failedPages=0;
+      for(let p=2;p<=totalPages;p+=4){
+        const pages=Array.from({length:Math.min(4,totalPages-p+1)},(_,i)=>p+i);
+        const results=await Promise.all(pages.map(async page=>{try{return await fetchPage(page);}catch{return null;}}));
+        const additions=results.flatMap(d=>d?.items||[]);
+        failedPages+=results.filter(x=>!x).length;
+        if(additions.length){
+          const normalized=normalize(additions,categoryMap);
+          setChannels(prev=>{
+            const byId=new Map(prev.map(ch=>[ch.id,ch]));
+            normalized.forEach(ch=>byId.set(ch.id,ch));
+            return sortChannels(Array.from(byId.values()));
+          });
+          const extraNames=Array.from(new Set(normalized.map(x=>x.categoryName))).filter(x=>x&&x!=='Other');
+          if(extraNames.length)setGroups(prev=>Array.from(new Set([...prev,...extraNames])).sort((a,b)=>a==='All'?-1:b==='All'?1:a.localeCompare(b)));
+        }
+      }
+      if(failedPages)setLiveError('Some channel pages could not be loaded ('+failedPages+' pages). Loaded channels remain available; use refresh to retry.');
+      else setLiveError('');
+    }catch(e){
+      const message='Live TV service unavailable. '+e.message;
+      setLiveError(message);setNotice(message);
+    }finally{setLiveLoading(false);}
+  },[]);;
   useEffect(()=>{loadHome();},[loadHome]);
   useEffect(()=>{
     if(!selected||selected.media_type!=='tv'){setSeasonDetails([]);return;}
