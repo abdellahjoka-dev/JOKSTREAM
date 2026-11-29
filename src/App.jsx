@@ -120,7 +120,7 @@ function App() {
     channelLoadRef.current=true;
     setLiveLoading(true);setNotice('');
     setChannels([]);setGroups(['All']);setChannelTotal(0);setVisibleChannelCount(120);
-    const normalize=(rows)=>rows.map(x=>({id:String(x.stream_id??x.id??x.streamId??''),name:x.name||x.title||'Channel',categoryName:x.category_name||x.categoryName||'Other',logo:x.stream_icon||x.streamIcon||x.logo||''})).filter(x=>x.id);
+    const normalize=(rows)=>rows.map(x=>({id:String(x.stream_id??x.id??x.streamId??''),name:x.name||x.title||'Channel',categoryName:x.category_name||x.categoryName||'Other',logo:''})).filter(x=>x.id);
     const append=(incoming)=>{
       const batch=normalize(incoming);
       setChannels(old=>{const seen=new Set(old.map(x=>x.id));return [...old,...batch.filter(x=>!seen.has(x.id)&&seen.add(x.id))];});
