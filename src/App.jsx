@@ -115,15 +115,30 @@ function App() {
   const loadChannels=useCallback(async()=>{
     setLiveLoading(true);setNotice('');
     try{
-      const all=[];let first=await json(API+'/api/catalog?kind=live&page=1&limit=100',{signal:AbortSignal.timeout(15000)});
+      const all=[];
+      const first=await json(API+'/api/catalog?kind=live&page=1&limit=100',{signal:AbortSignal.timeout(15000)});
+      const categoryMap=new Map((first.categories||[]).map(c=>[String(c.category_id??c.categoryId??''),c.category_name||c.name||'Other']));
       all.push(...(first.items||[]));
       const totalPages=Math.min(40,Math.ceil(Number(first.total||all.length)/100));
       for(let p=2;p<=totalPages;p+=6){
         const batch=await Promise.all(Array.from({length:Math.min(6,totalPages-p+1)},(_,i)=>json(API+'/api/catalog?kind=live&page='+(p+i)+'&limit=100',{signal:AbortSignal.timeout(15000)})));
         batch.forEach(d=>all.push(...(d.items||[])));
       }
-      const normalized=all.map(x=>({id:String(x.stream_id??x.id??x.streamId??''),name:x.name||x.title||'Channel',categoryName:x.category_name||x.categoryName||'Other',logo:x.stream_icon||x.streamIcon||x.logo||''})).filter(x=>x.id);
-      setChannels(normalized);setGroups(['All',...Array.from(new Set(normalized.map(x=>x.categoryName))).sort()]);
+      const normalized=all.map(x=>{
+        const categoryId=String(x.category_id??x.categoryId??'');
+        return {
+          id:String(x.stream_id??x.id??x.streamId??''),
+          name:x.name||x.title||'Channel',
+          categoryId,
+          categoryName:x.category_name||x.categoryName||categoryMap.get(categoryId)||'Other',
+          logo:x.stream_icon||x.streamIcon||x.logo||''
+        };
+      }).filter(x=>x.id).sort((a,b)=>a.categoryName.localeCompare(b.categoryName)||a.name.localeCompare(b.name));
+      const names=Array.from(new Set(normalized.map(x=>x.categoryName))).filter(x=>x!=='Other').sort();
+      if(normalized.some(x=>x.categoryName==='Other'))names.push('Other');
+      setChannels(normalized);
+      setGroups(['All',...names]);
+      setGroup('All');
       if(!normalized.length)setNotice('No live channels are currently available.');
     }catch(e){setNotice('Live TV service unavailable. '+e.message);}
     finally{setLiveLoading(false);}
