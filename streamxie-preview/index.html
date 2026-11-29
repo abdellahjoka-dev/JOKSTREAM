@@ -51,7 +51,36 @@
 @media(max-width:900px){.cards{grid-template-columns:repeat(4,1fr)}.hero{min-height:560px}.live-grid{grid-template-columns:repeat(2,1fr)}.search{width:145px}}
 @media(max-width:600px){.top{height:62px;padding:0 5%;position:absolute}.nav{display:none}.brand{font-size:21px}.tools .search{width:128px;padding:8px 11px;font-size:10px}.hero{min-height:570px;padding:120px 6% 65px;background-position:58% center}.hero h1{font-size:43px}.hero p{font-size:12px}.content{padding:0 5% 100px}.cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:11px} .section h2{font-size:14px}.more{font-size:12px;padding:11px 16px;letter-spacing:.8px}.movie h3{font-size:10px}.live-grid{grid-template-columns:1fr 1fr;gap:8px}.channel{padding:11px;gap:8px}.channel-logo{width:35px;height:35px}.channel strong{font-size:9px}.mobile-nav{display:flex;position:fixed;bottom:0;right:0;left:0;z-index:12;background:#0b0c0ff0;backdrop-filter:blur(18px);border-top:1px solid #ffd21f45;height:68px;justify-content:space-around;align-items:center;padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -8px 25px #0008}.mobile-nav button{display:flex;flex-direction:column;gap:5px;align-items:center;font-size:9px;color:#85878b;min-width:55px}.mobile-nav svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8}.mobile-nav button.active{color:var(--yellow);filter:drop-shadow(0 0 6px #ffd21f88)}.page{padding-top:88px}.page-title{font-size:24px}.footer{padding-bottom:85px;display:block;line-height:2}.episodes{grid-template-columns:1fr}.episode img{width:100px;height:58px}.modal-art{height:190px}.modal-info{padding:0 16px 18px}.player-wrap{padding:88px 4% 100px}.player-controls{gap:9px;font-size:9px}.play-big{width:55px;height:55px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;scroll-behavior:auto!important;transition:none!important}}
-</style><!-- catalog-render-fix-revision-2 -->
+
+/* Refined live browser: two matching, independently scrollable panels */
+.live-browser{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:16px;padding:16px}
+.playlist-pane,.channel-pane{display:flex;flex-direction:column;min-width:0;min-height:430px;height:430px;padding:15px;border:1px solid #ffffff18;border-radius:10px;background:linear-gradient(155deg,#191b20,#101215);box-shadow:inset 0 1px 0 #ffffff08,0 8px 20px #0003}
+.channel-pane{border-left:1px solid #ffffff18;padding-left:15px}
+.playlist-pane .section-head,.channel-pane .section-head{flex:0 0 46px;min-height:46px;margin:0 0 12px!important;padding:0 2px 11px;border-bottom:1px solid #ffffff18;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.playlist-pane .section-head h2,.channel-pane .section-head h2{font-size:12px;line-height:1.3;letter-spacing:1px;font-weight:850;color:#f5f2e7}
+#playlist-groups,.channel-list{flex:1 1 auto;height:0;min-height:0;max-height:none;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#66551a #17191d}
+#playlist-groups{display:flex!important;flex-direction:column;flex-wrap:nowrap;gap:8px;margin:0;padding:2px 5px 4px 1px}
+.playlist-chip{flex:0 0 auto;min-height:44px;line-height:1.35;border-radius:8px;padding:11px 12px;font-size:11px}
+.channel-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:9px;padding:2px 4px 4px}
+#channel-count{font-size:9px;white-space:nowrap;color:#a6a6a0}
+.more{font-size:13px;letter-spacing:1.2px;padding:12px 21px}
+@media(max-width:760px){
+ .live-browser{grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:9px;padding:9px}
+ .playlist-pane,.channel-pane{height:390px;min-height:390px;padding:10px 8px}
+ .channel-pane{padding-left:8px}
+ .playlist-pane .section-head,.channel-pane .section-head{flex-basis:42px;min-height:42px;margin-bottom:9px!important;padding-bottom:9px}
+ .playlist-pane .section-head h2,.channel-pane .section-head h2{font-size:10px;letter-spacing:.55px}
+ #playlist-groups{gap:7px}
+ .playlist-chip{min-height:42px;padding:9px 7px;font-size:9px}
+ .channel-list{grid-template-columns:1fr;gap:7px}
+ .channel-list .channel{min-height:54px;padding:7px;gap:6px}
+ .channel-list .channel strong{font-size:9px}
+ .channel-list .channel small{font-size:8px}
+ .channel-list .channel-logo{width:28px;height:28px;flex:0 0 28px}
+ .more{font-size:11px;padding:10px 13px}
+}
+
+</style><!-- live-browser-polish-v2 -->
 </head>
 <body>
 <header class="top"><div class="brand">JOK<b>STREAM</b></div><nav class="nav"><button class="active" data-page="home">Home</button><button data-page="live">Live TV</button><button data-page="movies">Movies</button><button data-page="series">Series</button></nav><div class="tools"><input class="search" id="search" placeholder="Search titles..."></div></header>
@@ -60,8 +89,8 @@
 <div class="content">
 <section class="section"><div class="section-head"><h2>Latest Movies</h2><button class="more" onclick="go('movies')">SEE MORE</button></div><div class="cards" id="latest"></div></section>
 <section class="section"><div class="section-head"><h2>Most Watched</h2><button class="more" onclick="go('movies')">SEE MORE</button></div><div class="cards" id="popular"></div></section>
-<section class="section"><div class="section-head"><h2>Top Rated Movies</h2><button class="more" onclick="go('movies')">SEE MORE</button></div><div class="cards" id="top-movies"></div></section><section class="section"><div class="section-head"><h2>Action &amp; Adventure</h2><button class="more" onclick="go('movies')">SEE MORE</button></div><div class="cards" id="action-movies"></div></section><section class="section"><div class="section-head"><h2>Sci-Fi Worlds</h2><button class="more" onclick="go('movies')">See more →</button></div><div class="cards" id="scifi-movies"></div></section><section class="section"><div class="section-head"><h2>Trending Series</h2><button class="more" onclick="go('series')">See more&nbsp; →</button></div><div class="cards" id="series-row"></div></section>
-<section class="section"><div class="section-head"><h2>Top Rated Series</h2><button class="more" onclick="go('series')">See more →</button></div><div class="cards" id="top-series"></div></section><section class="section"><div class="section-head"><h2>Crime &amp; Mystery</h2><button class="more" onclick="go('series')">See more →</button></div><div class="cards" id="mystery-series"></div></section><section class="section"><div class="section-head"><h2>Live Channels</h2><button class="more" onclick="go('live')">SEE ALL</button></div><div class="live-grid" id="home-channels"></div></section>
+<section class="section"><div class="section-head"><h2>Top Rated Movies</h2><button class="more" onclick="go('movies')">SEE MORE</button></div><div class="cards" id="top-movies"></div></section><section class="section"><div class="section-head"><h2>Action &amp; Adventure</h2><button class="more" onclick="go('movies')">SEE MORE</button></div><div class="cards" id="action-movies"></div></section><section class="section"><div class="section-head"><h2>Sci-Fi Worlds</h2><button class="more" onclick="go('movies')">SEE MORE</button></div><div class="cards" id="scifi-movies"></div></section><section class="section"><div class="section-head"><h2>Trending Series</h2><button class="more" onclick="go('series')">SEE MORE</button></div><div class="cards" id="series-row"></div></section>
+<section class="section"><div class="section-head"><h2>Top Rated Series</h2><button class="more" onclick="go('series')">SEE MORE</button></div><div class="cards" id="top-series"></div></section><section class="section"><div class="section-head"><h2>Crime &amp; Mystery</h2><button class="more" onclick="go('series')">SEE MORE</button></div><div class="cards" id="mystery-series"></div></section><section class="section"><div class="section-head"><h2>Live Channels</h2><button class="more" onclick="go('live')">SEE ALL</button></div><div class="live-grid" id="home-channels"></div></section>
 </div></main>
 <section id="live" class="page content"><h1 class="page-title">Live TV</h1><div class="sub">Choose a playlist group and switch channels without leaving the player.</div>
 <div class="live-layout">
@@ -71,9 +100,9 @@
   <div class="live-player-actions"><button onclick="switchChannel(-1)">‹ Previous</button><button onclick="switchChannel(1)">Next ›</button><button onclick="toggleLiveFullscreen()">⛶ Fullscreen</button></div>
  </div>
  <div class="live-browser">
-  <div class="live-tabs"><button class="live-tab active" id="tab-all" onclick="setLiveMode('all')">ALL CHANNELS</button><button class="live-tab" id="tab-playlists" onclick="setLiveMode('groups')">PLAYLISTS</button></div>
+  
   <div class="playlist-pane"><div class="section-head" style="margin:0 0 9px"><h2>PLAYLISTS</h2></div><div id="playlist-groups" class="playlist-list"></div></div>
-  <div class="channel-pane"><div class="section-head" style="margin:0 0 9px"><h2 id="channel-list-title">All Channels</h2><small id="channel-count"></small></div><div class="channel-list" id="all-channels"></div></div>
+  <div class="channel-pane"><div class="section-head" style="margin:0 0 9px"><h2 id="channel-list-title">ALL CHANNELS</h2><small id="channel-count"></small></div><div class="channel-list" id="all-channels"></div></div>
  </div>
 </div></section>
 <section id="movies" class="page content"><h1 class="page-title">Movies</h1><div class="sub">Find your next favourite story.</div><div class="catalog-filters"><select id="movie-genre" aria-label="Filter by genre" onchange="applyCatalogFilters('movie')"><option value="all">All genres</option></select><select id="movie-studio" aria-label="Filter by production company" onchange="applyCatalogFilters('movie')"><option value="all">All companies</option></select><button class="more" onclick="resetCatalogFilters('movie')">Reset filters</button><small id="movie-result-count"></small></div><div class="cards" id="movie-page"></div><div class="catalog-pagination" id="movie-pagination"></div></section>
@@ -185,7 +214,7 @@ function resetCatalogFilters(type){document.getElementById(type+'-genre').value=
 initCatalogFilters('movie');initCatalogFilters('series');
 function channelMarkup(c,i){return '<div class="channel '+(i===liveIndex?'selected':'')+'" onclick="selectLiveChannel('+channels.indexOf(c)+')"><div class="channel-logo">'+c.logo+'</div><div><strong>'+c.name+'</strong><small>'+c.category+' · LIVE</small></div></div>'}
 document.getElementById('home-channels').innerHTML=channels.slice(0,4).map((c,i)=>channelMarkup(c,i)).join('');
-function renderLiveBrowser(){const groups=['All',...new Set(channels.map(c=>c.group))];document.getElementById('playlist-groups').innerHTML=groups.map(g=>'<button class="playlist-chip '+(activeGroup===g?'active':'')+'" onclick="selectPlaylist(\''+g+'\')">'+(g==='All'?'All Channels':g)+'</button>').join('');const filtered=activeGroup==='All'?channels:channels.filter(c=>c.group===activeGroup);document.getElementById('channel-list-title').textContent=activeGroup==='All'?'All Channels':activeGroup;document.getElementById('channel-count').textContent=filtered.length+' CHANNELS';document.getElementById('all-channels').innerHTML=filtered.map(c=>channelMarkup(c,channels.indexOf(c))).join('')}
+function renderLiveBrowser(){const groups=['All',...new Set(channels.map(c=>c.group))];document.getElementById('playlist-groups').innerHTML=groups.map(g=>'<button class="playlist-chip '+(activeGroup===g?'active':'')+'" onclick="selectPlaylist(\''+g+'\')">'+(g==='All'?'All Channels':g)+'</button>').join('');const filtered=activeGroup==='All'?channels:channels.filter(c=>c.group===activeGroup);document.getElementById('channel-list-title').textContent=activeGroup==='All'?'ALL CHANNELS':activeGroup.toUpperCase();document.getElementById('channel-count').textContent=filtered.length+' CHANNELS';document.getElementById('all-channels').innerHTML=filtered.map(c=>channelMarkup(c,channels.indexOf(c))).join('')}
 function selectPlaylist(group){activeGroup=group;renderLiveBrowser();const first=channels.findIndex(c=>group==='All'||c.group===group);if(first>=0)selectLiveChannel(first)}
 function selectLiveChannel(index){if(index<0||index>=channels.length)return;liveIndex=index;const c=channels[index];document.getElementById('live-current-name').textContent=c.name;document.getElementById('live-current-group').textContent=c.group+' · '+c.category;document.getElementById('live-screen-label').textContent='JOKSTREAM · '+c.name+' · LIVE PREVIEW';document.getElementById('live-play').textContent='▶';renderLiveBrowser()}
 function setLiveMode(mode){liveMode=mode;document.getElementById('tab-all').classList.toggle('active',mode==='all');document.getElementById('tab-playlists').classList.toggle('active',mode==='groups');if(mode==='all')selectPlaylist('All');else{const first=channels[liveIndex];selectPlaylist(first?first.group:'All')}}
