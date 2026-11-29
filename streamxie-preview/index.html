@@ -110,7 +110,44 @@ let activeGroup='All',liveIndex=0,liveMode='all';
 let lastBrowsePage='home',currentTitle=null,currentType='movie',selectedSeason=0;
 function card(item,type){return '<article class="movie" onclick="openTitle(\''+item.id+'\',\''+type+'\')"><div class="poster"><img loading="lazy" src="'+posterBase+item.image+'" alt="'+item.title+'" onerror="this.src=\'https://placehold.co/400x600/17191d/ffd21f?text=JOKSTREAM\'"><span class="tag">★ '+item.rating+'</span></div><h3>'+item.title+'</h3><small>'+item.year+' · '+(type==='series'?'Series':'Movie')+'</small></article>'}
 function fill(id,items,type){document.getElementById(id).innerHTML=items.map(x=>card(x,type)).join('')}
-fill('latest',movies.slice(0,6),'movie');fill('popular',[movies[4],movies[1],movies[3],movies[0],movies[5],movies[7]],'movie');fill('series-row',series.slice(0,6),'series');fill('movie-page',movies,'movie');fill('series-page',series,'series');
+const movieMeta={
+oppenheimer:{genres:['Drama','History'],studio:'Universal Pictures'},
+dune2:{genres:['Sci-Fi','Adventure'],studio:'Legendary Pictures'},
+insideout2:{genres:['Animation','Family','Comedy'],studio:'Pixar'},
+batman:{genres:['Action','Crime','Drama'],studio:'Warner Bros. Pictures'},
+interstellar:{genres:['Sci-Fi','Adventure','Drama'],studio:'Paramount Pictures'},
+spiderverse:{genres:['Animation','Action','Adventure'],studio:'Sony Pictures'},
+joker:{genres:['Crime','Drama','Thriller'],studio:'Warner Bros. Pictures'},
+topgun:{genres:['Action','Drama'],studio:'Paramount Pictures'},
+barbie:{genres:['Comedy','Fantasy'],studio:'Warner Bros. Pictures'},
+godzilla:{genres:['Action','Sci-Fi'],studio:'Toho'},
+arrival:{genres:['Sci-Fi','Drama','Mystery'],studio:'Paramount Pictures'},
+prestige:{genres:['Mystery','Drama','Thriller'],studio:'Warner Bros. Pictures'}
+};
+const seriesMeta={
+lastofus:{genres:['Drama','Action','Sci-Fi'],studio:'HBO'},
+'house-dragon':{genres:['Fantasy','Drama','Action'],studio:'HBO'},
+wednesday:{genres:['Mystery','Comedy','Fantasy'],studio:'Netflix'},
+shogun:{genres:['Drama','History','Action'],studio:'FX'},
+dark:{genres:['Sci-Fi','Mystery','Thriller'],studio:'Netflix'},
+loki:{genres:['Sci-Fi','Fantasy','Action'],studio:'Marvel Studios'},
+bear:{genres:['Drama','Comedy'],studio:'FX'},
+arcane:{genres:['Animation','Action','Fantasy'],studio:'Netflix'}
+};
+movies.forEach(x=>Object.assign(x,movieMeta[x.id]||{}));series.forEach(x=>Object.assign(x,seriesMeta[x.id]||{}));
+fill('latest',movies.slice(0,6),'movie');
+fill('popular',[movies[4],movies[1],movies[3],movies[0],movies[5],movies[7]],'movie');
+fill('top-movies',[...movies].sort((a,b)=>Number(b.rating)-Number(a.rating)).slice(0,6),'movie');
+fill('action-movies',[movies[1],movies[3],movies[5],movies[7],movies[9],movies[6]],'movie');
+fill('scifi-movies',[movies[1],movies[4],movies[10],movies[9],movies[5]],'movie');
+fill('series-row',series.slice(0,6),'series');
+fill('top-series',[...series].sort((a,b)=>Number(b.rating)-Number(a.rating)).slice(0,6),'series');
+fill('mystery-series',[series[4],series[2],series[0],series[1],series[3]],'series');
+fill('movie-page',movies,'movie');fill('series-page',series,'series');
+function initCatalogFilters(type){let data=type==='movie'?movies:series;let genres=[...new Set(data.flatMap(x=>x.genres||[]))].sort();let studios=[...new Set(data.map(x=>x.studio).filter(Boolean))].sort();document.getElementById(type+'-genre').innerHTML='<option value="all">All genres</option>'+genres.map(g=>'<option value="'+g+'">'+g+'</option>').join('');document.getElementById(type+'-studio').innerHTML='<option value="all">All companies</option>'+studios.map(c=>'<option value="'+c+'">'+c+'</option>').join('');applyCatalogFilters(type)}
+function applyCatalogFilters(type){let data=type==='movie'?movies:series;let g=document.getElementById(type+'-genre').value;let c=document.getElementById(type+'-studio').value;let filtered=data.filter(x=>(g==='all'||(x.genres||[]).includes(g))&&(c==='all'||x.studio===c));fill(type+'-page',filtered,type);document.getElementById(type+'-result-count').textContent=filtered.length+' titles found'}
+function resetCatalogFilters(type){document.getElementById(type+'-genre').value='all';document.getElementById(type+'-studio').value='all';applyCatalogFilters(type)}
+initCatalogFilters('movie');initCatalogFilters('series');
 function channelMarkup(c){return '<div class="channel" onclick="openChannel(\''+c[1]+'\')"><div class="channel-logo">'+c[0]+'</div><div><strong>'+c[1]+'</strong><small>'+c[2]+' · Live</small></div></div>'}
 document.getElementById('home-channels').innerHTML=channels.slice(0,4).map(channelMarkup).join('');document.getElementById('all-channels').innerHTML=channels.map(channelMarkup).join('');
 function openTitle(id,type){currentType=type;currentTitle=(type==='series'?series:movies).find(x=>x.id===id);if(!currentTitle)return;selectedSeason=0;document.getElementById('modal-img').src=posterBase+currentTitle.image;document.getElementById('modal-title').textContent=currentTitle.title;document.getElementById('modal-type').textContent=type==='series'?'SERIES DETAILS':'MOVIE DETAILS';document.getElementById('modal-meta').innerHTML='<span class="rating">★ '+currentTitle.rating+'</span><span>'+currentTitle.year+'</span><span>'+(type==='series'?'TV Series':'Feature Film')+'</span>';document.getElementById('modal-desc').textContent=currentTitle.desc;let controls=document.getElementById('series-controls');if(type==='series'){controls.innerHTML='<div class="season-bar"><strong style="font-size:12px">Episodes</strong><select class="season-select" id="season-select" onchange="changeSeason(this.value)">'+currentTitle.seasons.map((s,i)=>'<option value="'+i+'">'+s.name+'</option>').join('')+'</select></div><div class="episodes" id="episodes"></div>';renderEpisodes()}else{controls.innerHTML=''}document.getElementById('modal-watch').style.display=type==='series'?'none':'inline-block';document.getElementById('modal-watch').onclick=()=>startPlayer(currentTitle.title+' — Full Movie');document.getElementById('modal').classList.add('open')}
