@@ -80,6 +80,8 @@ function App() {
   const [channelQuery,setChannelQuery]=useState('');
   const [activeChannel,setActiveChannel]=useState(null);
   const [liveLoading,setLiveLoading]=useState(false);
+  const [liveStatus,setLiveStatus]=useState('Ready');
+  const [networkProfile,setNetworkProfile]=useState('Detecting connection');
   const [visibleChannelLimit,setVisibleChannelLimit]=useState(120);
   const videoRef=useRef(null);
   const engineRef=useRef(null);
@@ -153,16 +155,82 @@ function App() {
   useEffect(()=>{
     if(!activeChannel||!videoRef.current)return;
     const video=videoRef.current;
-    try{engineRef.current?.destroy();}catch{}
-    const url=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.ts';
-    if(window.mpegts&&window.mpegts.isSupported()){
-      const engine=window.mpegts.createPlayer({type:'mpegts',isLive:true,url},{enableWorker:true,enableStashBuffer:true,stashInitialSize:128});
-      engineRef.current=engine;engine.attachMediaElement(video);engine.load();engine.play().catch(()=>setNotice('Tap the video to start playback.'));
-    }else{
-      video.src=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.m3u8';
-      video.play().catch(()=>setNotice('Tap the video to start playback.'));
-    }
-    return()=>{try{engineRef.current?.destroy();engineRef.current=null;}catch{}};
+    let disposed=false,retryTimer=null,retries=0,nativeFallback=false;
+    const connection=navigator.connection||navigator.mozConnection||navigator.webkitConnection;
+    const effectiveType=String(connection?.effectiveType||'').toLowerCase();
+    const downlink=Number(connection?.downlink||0);
+    const slowNetwork=!!connection?.saveData||/2g|slow-2g/.test(effectiveType)||(downlink>0&&downlink<2);
+    const profile=slowNetwork?'Low bandwidth · larger buffer':(downlink>=8?'Fast connection · lean buffer':'Balanced buffer');
+    setNetworkProfile(profile);
+    setLiveStatus('Connecting');
+    const tsUrl=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.ts';
+    const hlsUrl=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.m3u8';
+    const destroyEngine=()=>{try{engineRef.current?.destroy();}catch{}engineRef.current=null;};
+    const startNative=()=>{
+      if(disposed)return;
+      if(video.canPlayType('application/vnd.apple.mpegurl')){
+        nativeFallback=true;setLiveStatus('Trying HLS fallback');
+        video.src=hlsUrl;video.load();
+        video.play().catch(()=>setLiveStatus('Tap the video to start playback'));
+      }else{
+        setLiveStatus('Stream reconnecting');
+        retryTimer=setTimeout(()=>startMpegTs(),3500);
+      }
+    };
+    const startMpegTs=()=>{
+      if(disposed)return;
+      destroyEngine();
+      if(!window.mpegts||!window.mpegts.isSupported()){startNative();return;}
+      nativeFallback=false;
+      setLiveStatus(retries?'Recovering stream · attempt '+retries:'Loading live stream');
+      const stashKB=slowNetwork?512:(downlink>=8?192:320);
+      const engine=window.mpegts.createPlayer({type:'mpegts',isLive:true,url:tsUrl},{
+        enableWorker:true,
+        enableStashBuffer:true,
+        stashInitialSize:stashKB*1024,
+        liveBufferLatencyChasing:true,
+        liveBufferLatencyMaxLatency:8,
+        liveBufferLatencyMinRemain:2,
+        autoCleanupSourceBuffer:true,
+        autoCleanupMaxBackwardDuration:60,
+        autoCleanupMinBackwardDuration:30,
+        fixAudioTimestampGap:true
+      });
+      engineRef.current=engine;
+      engine.attachMediaElement(video);
+      engine.on(window.mpegts.Events.ERROR,()=>{
+        if(disposed)return;
+        destroyEngine();
+        if(retries<2){
+          retries+=1;
+          setLiveStatus('Connection interrupted · recovering');
+          retryTimer=setTimeout(()=>startMpegTs(),1200*retries);
+        }else startNative();
+      });
+      engine.load();
+      engine.play().catch(()=>setLiveStatus('Tap the video to start playback'));
+    };
+    const onPlaying=()=>setLiveStatus('Playing smoothly');
+    const onWaiting=()=>setLiveStatus('Buffering · adapting');
+    const onStalled=()=>setLiveStatus('Network stalled · recovering');
+    const onVideoError=()=>{if(nativeFallback&&!disposed)setLiveStatus('HLS fallback unavailable');};
+    video.addEventListener('playing',onPlaying);
+    video.addEventListener('waiting',onWaiting);
+    video.addEventListener('stalled',onStalled);
+    video.addEventListener('error',onVideoError);
+    startMpegTs();
+    return()=>{
+      disposed=true;
+      if(retryTimer)clearTimeout(retryTimer);
+      video.removeEventListener('playing',onPlaying);
+      video.removeEventListener('waiting',onWaiting);
+      video.removeEventListener('stalled',onStalled);
+      video.removeEventListener('error',onVideoError);
+      destroyEngine();
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    };
   },[activeChannel]);
   const filteredChannels=useMemo(()=>channels.filter(c=>(group==='All'||c.categoryName===group)&&c.name.toLowerCase().includes(channelQuery.toLowerCase())),[channels,group,channelQuery]);
   const visibleChannels=useMemo(()=>filteredChannels.slice(0,visibleChannelLimit),[filteredChannels,visibleChannelLimit]);
@@ -187,7 +255,7 @@ function App() {
         <section className="spotlight-strip"><div><span className="eyebrow">JOKSTREAM SPOTLIGHT</span><h2>Live moments. One destination.</h2><p>Jump into the live channel lineup.</p></div><button className="gold-button" onClick={()=>go('Live TV')}><Radio size={17}/> Open Live TV</button></section>
       </>}
       {(section==='Movies'||section==='Series')&&<><div className="page-title"><span className="eyebrow">BROWSE COLLECTION</span><h1>{section}</h1><p>Only titles confirmed in the connected video catalogue are shown.</p></div><div className="poster-grid">{items.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>{loading&&<div className="loading"><LoaderCircle className="spin"/> Loading catalogue…</div>}<div className="load-more"><button className="outline-button" disabled={loading} onClick={()=>loadBrowse(section==='Movies'?'movie':'tv',page+1,true)}>Load More <ChevronRight size={17}/></button></div></>}
-      {section==='Live TV'&&<><div className="page-title"><span className="eyebrow">LIVE BROADCAST</span><h1>Live TV</h1><p>Browse your channel lineup and switch channels without leaving the player.</p></div><div className="live-layout"><section className="live-player"><div className="live-screen">{activeChannel?<video ref={videoRef} controls playsInline autoPlay/>:<div className="live-placeholder"><Radio size={42}/><h3>Select a channel</h3><p>Your live stream will appear here.</p></div>}</div><div className="live-now"><div><span className="live-dot"/> {activeChannel?'LIVE NOW':'READY'}</div><h2>{activeChannel?.name||'JOKSTREAM Live'}</h2></div></section><aside className="channel-panel"><div className="channel-panel-head"><h3>Channels <span>{channels.length}</span></h3><button className="icon-button" onClick={loadChannels} disabled={liveLoading}><RefreshCw size={17}/></button></div><label className="channel-search"><Search size={16}/><input value={channelQuery} onChange={e=>setChannelQuery(e.target.value)} placeholder="Find a channel"/></label><div className="group-tabs">{groups.map(g=><button key={g} className={group===g?'chosen':''} onClick={()=>setGroup(g)}>{g}</button>)}</div><div className="channel-list">{visibleChannels.map(ch=><button key={ch.id} className={activeChannel?.id===ch.id?'selected-channel':''} onClick={()=>playChannel(ch)}><span className="channel-logo">{ch.logo?<img src={ch.logo} loading="lazy"/>:<Radio size={18}/>}</span><span>{ch.name}<small>{ch.categoryName}</small></span><Play size={15}/></button>)}{filteredChannels.length>visibleChannelLimit&&<button className="outline-button channel-more" onClick={()=>setVisibleChannelLimit(n=>n+120)}>Show more channels ({filteredChannels.length-visibleChannelLimit} remaining)</button>}</div></aside></div>{liveLoading&&<div className="loading"><LoaderCircle className="spin"/> Loading channels…</div>}</>}
+      {section==='Live TV'&&<><div className="page-title"><span className="eyebrow">LIVE BROADCAST</span><h1>Live TV</h1><p>Browse your channel lineup and switch channels without leaving the player.</p></div><div className="live-layout"><section className="live-player"><div className="live-screen">{activeChannel?<video ref={videoRef} controls playsInline autoPlay/>:<div className="live-placeholder"><Radio size={42}/><h3>Select a channel</h3><p>Your live stream will appear here.</p></div>}</div><div className="live-now"><div><span className="live-dot"/> {activeChannel?'LIVE NOW':'READY'}</div><h2>{activeChannel?.name||'JOKSTREAM Live'}</h2>{activeChannel&&<small className="live-status">{liveStatus} · {networkProfile}</small>}</div></section><aside className="channel-panel"><div className="channel-panel-head"><h3>Channels <span>{channels.length}</span></h3><button className="icon-button" onClick={loadChannels} disabled={liveLoading}><RefreshCw size={17}/></button></div><label className="channel-search"><Search size={16}/><input value={channelQuery} onChange={e=>setChannelQuery(e.target.value)} placeholder="Find a channel"/></label><div className="group-tabs">{groups.map(g=><button key={g} className={group===g?'chosen':''} onClick={()=>setGroup(g)}>{g}</button>)}</div><div className="channel-list">{visibleChannels.map(ch=><button key={ch.id} className={activeChannel?.id===ch.id?'selected-channel':''} onClick={()=>playChannel(ch)}><span className="channel-logo">{ch.logo?<img src={ch.logo} loading="lazy"/>:<Radio size={18}/>}</span><span>{ch.name}<small>{ch.categoryName}</small></span><Play size={15}/></button>)}{filteredChannels.length>visibleChannelLimit&&<button className="outline-button channel-more" onClick={()=>setVisibleChannelLimit(n=>n+120)}>Show more channels ({filteredChannels.length-visibleChannelLimit} remaining)</button>}</div></aside></div>{liveLoading&&<div className="loading"><LoaderCircle className="spin"/> Loading channels…</div>}</>}
       {section==='My List'&&<><div className="page-title"><span className="eyebrow">YOUR COLLECTION</span><h1>My List</h1><p>Titles you have saved for later.</p></div>{filteredSaved.length?<div className="poster-grid">{filteredSaved.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>:<div className="empty-state"><Bookmark size={35}/><h3>Your list is waiting</h3><p>Save a movie or series to find it here.</p></div>}</>}
       {search&&section==='Home'&&<section className="search-results"><div className="section-head"><h2>Search results</h2></div>{searchResults.length?<div className="poster-row">{searchResults.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>:<p className="muted">Search within the latest loaded catalogue.</p>}</section>}
       {notice&&<div className="notice"><Info size={17}/>{notice}</div>}
