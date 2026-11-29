@@ -116,3 +116,7 @@
   .page-content,.watch-page{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
   footer{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
 }
+
+.live-playback-status{color:#d7c58b;font-size:12px;line-height:1.5;margin:8px 0 0;overflow-wrap:anywhere}
+.live-playback-retry{margin-top:10px;padding:8px 12px;font-size:11px}
+.live-page-title{padding-top:28px}
