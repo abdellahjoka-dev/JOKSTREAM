@@ -89,6 +89,40 @@
 .live-chat-status{padding:6px 9px;border:1px solid #ffd21f44;border-radius:20px;color:#ffe27a;background:#ffd21f0c;font-size:8px;font-weight:850;letter-spacing:.8px;white-space:nowrap}
 .live-chat-mount{min-height:62px;display:grid;place-items:center;padding:15px 8px 3px;color:#85878b;font-size:10px;text-align:center;line-height:1.6}
 @media(max-width:600px){.live-chat-slot{padding:12px}.live-chat-mount{min-height:56px;font-size:9px}}
+
+/* Live TV v2: explicit layout overrides to defeat legacy stylesheet cascade */
+#live .live-layout-v2{display:flex!important;flex-direction:column!important;gap:14px!important;margin-top:22px!important}
+#live .live-player-card-v2{order:0!important;width:100%!important;box-sizing:border-box!important}
+#live .live-chat-slot-v2{order:1!important;width:100%!important;box-sizing:border-box!important}
+#live .live-browser-v2{order:2!important;display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;align-items:stretch!important;gap:14px!important;width:100%!important;box-sizing:border-box!important;padding:14px!important}
+#live .live-panel-v2{display:flex!important;flex-direction:column!important;box-sizing:border-box!important;width:100%!important;height:420px!important;min-height:420px!important;max-height:420px!important;min-width:0!important;margin:0!important;padding:14px!important;border:1px solid #ffffff20!important;border-radius:11px!important;background:linear-gradient(155deg,#191b20,#101215)!important;overflow:hidden!important}
+#live .live-panel-head-v2{display:flex!important;flex:0 0 42px!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;width:100%!important;min-height:42px!important;height:42px!important;margin:0 0 10px!important;padding:0 2px 9px!important;border:0!important;border-bottom:1px solid #ffffff18!important;box-sizing:border-box!important}
+#live .live-panel-head-v2 h2{margin:0!important;font-size:12px!important;line-height:1.3!important;letter-spacing:.9px!important;color:#f5f2e7!important}
+#live #playlist-groups,#live #all-channels{display:flex!important;flex:1 1 0!important;flex-direction:column!important;flex-wrap:nowrap!important;width:100%!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;padding:2px 4px 2px 1px!important;overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior:contain!important;box-sizing:border-box!important}
+#live #all-channels{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;align-content:start!important;gap:8px!important}
+#live .playlist-chip{flex:0 0 auto!important;width:100%!important;min-height:42px!important;box-sizing:border-box!important;white-space:normal!important}
+#live #channel-count{white-space:nowrap!important}
+#live .live-chat-slot-v2{min-height:108px!important}
+#live .live-chat-slot-v2 .live-chat-mount{min-height:48px!important}
+.catalog-pagination{display:grid!important;grid-template-columns:1fr auto 1fr!important;align-items:center!important;gap:12px!important}
+.catalog-pagination .pager-side{display:flex;min-width:0}
+.catalog-pagination .pager-side:last-child{justify-content:flex-end}
+.catalog-pagination .pager-side button{min-width:112px!important}
+@media(max-width:760px){
+ #live .live-layout-v2{gap:10px!important}
+ #live .live-browser-v2{grid-template-columns:minmax(0,.88fr) minmax(0,1.12fr)!important;gap:8px!important;padding:9px!important}
+ #live .live-panel-v2{height:390px!important;min-height:390px!important;max-height:390px!important;padding:9px 7px!important}
+ #live .live-panel-head-v2{flex-basis:40px!important;height:40px!important;min-height:40px!important;margin-bottom:8px!important}
+ #live .live-panel-head-v2 h2{font-size:10px!important;letter-spacing:.5px!important}
+ #live #all-channels{grid-template-columns:1fr!important;gap:6px!important}
+ #live .playlist-chip{min-height:40px!important;padding:8px 7px!important;font-size:9px!important}
+ #live .channel-list .channel{min-height:50px!important;padding:6px!important;gap:5px!important}
+ #live .channel-list .channel strong{font-size:9px!important}
+ #live .channel-list .channel small{font-size:8px!important}
+ .catalog-pagination{gap:7px!important}
+ .catalog-pagination .pager-side button{min-width:84px!important;padding:10px 9px!important;font-size:9px!important}
+}
+@media(max-width:360px){#live .live-browser-v2{grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr)!important;gap:6px!important}#live .live-panel-v2{padding:8px 5px!important}}
 </style><!-- live-browser-polish-v2 -->
 </head>
 <body>
@@ -102,20 +136,19 @@
 <section class="section"><div class="section-head"><h2>Top Rated Series</h2><button class="more" onclick="go('series')">SEE MORE</button></div><div class="cards" id="top-series"></div></section><section class="section"><div class="section-head"><h2>Crime &amp; Mystery</h2><button class="more" onclick="go('series')">SEE MORE</button></div><div class="cards" id="mystery-series"></div></section><section class="section"><div class="section-head"><h2>Live Channels</h2><button class="more" onclick="go('live')">SEE ALL</button></div><div class="live-grid" id="home-channels"></div></section>
 </div></main>
 <section id="live" class="page content"><h1 class="page-title">Live TV</h1><div class="sub">Choose a playlist group and switch channels without leaving the player.</div>
-<div class="live-layout">
- <div class="live-player-card">
+<div class="live-layout live-layout-v2">
+ <div class="live-player-card live-player-card-v2">
   <div class="live-screen" id="live-screen"><button class="play-big" id="live-play" aria-label="Play channel">▶</button><div class="live-screen-label" id="live-screen-label">JOKSTREAM · LIVE PLAYER PREVIEW</div><div class="fullscreen-controls"><button onclick="switchChannel(-1)">‹ Previous</button><button onclick="switchChannel(1)">Next ›</button><button onclick="showChannelPicker()">☷ Channels</button></div></div>
   <div class="live-now"><div><strong id="live-current-name">Select a channel</strong><br><small id="live-current-group">Choose from the channel list</small></div><badge class="tag">LIVE</badge></div>
   <div class="live-player-actions"><button onclick="switchChannel(-1)">‹ Previous</button><button onclick="switchChannel(1)">Next ›</button><button onclick="toggleLiveFullscreen()">⛶ Fullscreen</button></div>
  </div>
- <section class="live-chat-slot" id="live-chat-slot" aria-label="Reserved live chat area">
+ <section class="live-chat-slot live-chat-slot-v2" id="live-chat-slot" aria-label="Reserved live chat area">
   <div class="live-chat-heading"><div><span class="live-chat-kicker">COMMUNITY</span><h2>LIVE CHAT</h2></div><span class="live-chat-status">COMING SOON</span></div>
-  <div class="live-chat-mount" id="live-chat-mount">Live chat will appear here. This space is reserved for the upcoming cloud chat integration.</div>
+  <div class="live-chat-mount" id="live-chat-mount">A dedicated cloud chat will be added here.</div>
  </section>
- <div class="live-browser">
-  
-  <div class="playlist-pane"><div class="section-head" style="margin:0 0 9px"><h2>PLAYLISTS</h2></div><div id="playlist-groups" class="playlist-list"></div></div>
-  <div class="channel-pane"><div class="section-head" style="margin:0 0 9px"><h2 id="channel-list-title">ALL CHANNELS</h2><small id="channel-count"></small></div><div class="channel-list" id="all-channels"></div></div>
+ <div class="live-browser live-browser-v2">
+  <div class="playlist-pane live-panel-v2"><div class="section-head live-panel-head-v2"><h2>PLAYLISTS</h2></div><div id="playlist-groups" class="playlist-list"></div></div>
+  <div class="channel-pane live-panel-v2"><div class="section-head live-panel-head-v2"><h2 id="channel-list-title">ALL CHANNELS</h2><small id="channel-count"></small></div><div class="channel-list" id="all-channels"></div></div>
  </div>
 </div></section>
 <section id="movies" class="page content"><h1 class="page-title">Movies</h1><div class="sub">Find your next favourite story.</div><div class="catalog-filters"><select id="movie-genre" aria-label="Filter by genre" onchange="applyCatalogFilters('movie')"><option value="all">All genres</option></select><select id="movie-studio" aria-label="Filter by production company" onchange="applyCatalogFilters('movie')"><option value="all">All companies</option></select><button class="more" onclick="resetCatalogFilters('movie')">Reset filters</button><small id="movie-result-count"></small></div><div class="cards" id="movie-page"></div><div class="catalog-pagination" id="movie-pagination"></div></section>
@@ -219,8 +252,8 @@ fill('mystery-series',[series[4],series[2],series[0],series[1],series[3]],'serie
 fill('movie-page',movies,'movie');fill('series-page',series,'series');
 function initCatalogFilters(type){let data=type==='movie'?movies:series;let genres=[...new Set(data.flatMap(x=>x.genres||[]))].sort();let studios=[...new Set(data.map(x=>x.studio).filter(Boolean))].sort();document.getElementById(type+'-genre').innerHTML='<option value="all">All genres</option>'+genres.map(g=>'<option value="'+g+'">'+g+'</option>').join('');document.getElementById(type+'-studio').innerHTML='<option value="all">All companies</option>'+studios.map(c=>'<option value="'+c+'">'+c+'</option>').join('');applyCatalogFilters(type)}
 const catalogState={movie:{page:1,items:[]},series:{page:1,items:[]}};
-const catalogPageSize=6;
-function renderCatalogPage(type){const state=catalogState[type],total=state.items.length,pages=Math.max(1,Math.ceil(total/catalogPageSize));state.page=Math.min(Math.max(1,state.page),pages);const start=(state.page-1)*catalogPageSize;fill(type+'-page',state.items.slice(start,start+catalogPageSize),type);const pager=document.getElementById(type+'-pagination');pager.innerHTML=total>catalogPageSize?'<button '+(state.page===1?'disabled':'')+' onclick="changeCatalogPage(\''+type+'\',-1)">‹ BACK</button><span>'+state.page+' / '+pages+'</span><button '+(state.page===pages?'disabled':'')+' onclick="changeCatalogPage(\''+type+'\',1)">NEXT ›</button>':'';document.getElementById(type+'-result-count').textContent=total+' titles found'}
+const catalogPageSize=15;
+function renderCatalogPage(type){const state=catalogState[type],total=state.items.length,pages=Math.max(1,Math.ceil(total/catalogPageSize));state.page=Math.min(Math.max(1,state.page),pages);const start=(state.page-1)*catalogPageSize;fill(type+'-page',state.items.slice(start,start+catalogPageSize),type);const pager=document.getElementById(type+'-pagination');pager.innerHTML=total>catalogPageSize?'<div class="pager-side">'+(state.page>1?'<button onclick="changeCatalogPage(\''+type+'\',-1)">‹ BACK</button>':'')+'</div><span>'+state.page+' / '+pages+'</span><div class="pager-side">'+(state.page<pages?'<button onclick="changeCatalogPage(\''+type+'\',1)">NEXT ›</button>':'')+'</div>':'';document.getElementById(type+'-result-count').textContent=total+' titles found'}
 function changeCatalogPage(type,step){catalogState[type].page+=step;renderCatalogPage(type);document.getElementById(type).scrollIntoView({behavior:'smooth',block:'start'})}
 function applyCatalogFilters(type){let data=type==='movie'?movies:series;let g=document.getElementById(type+'-genre').value;let c=document.getElementById(type+'-studio').value;catalogState[type].items=data.filter(x=>(g==='all'||(x.genres||[]).includes(g))&&(c==='all'||x.studio===c));catalogState[type].page=1;renderCatalogPage(type)}
 function resetCatalogFilters(type){document.getElementById(type+'-genre').value='all';document.getElementById(type+'-studio').value='all';applyCatalogFilters(type)}
