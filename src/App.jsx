@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Hls from 'hls.js';
 import {
   Play, Search, House, Radio, Clapperboard, Tv, Bookmark, ChevronRight,
   Star, X, Plus, Check, Flame, Crown, Menu, LoaderCircle, ArrowLeft,
@@ -179,165 +178,38 @@ function App() {
   useEffect(()=>{
     if(!activeChannel||!videoRef.current)return;
     const video=videoRef.current;
-    let disposed=false,retryTimer=null,retries=0,networkRetries=0,mediaRetries=0,hls=null,p2pEnabled=false;
-    const peerIds=new Set();
-    const connection=navigator.connection||navigator.mozConnection||navigator.webkitConnection;
-    const effectiveType=String(connection?.effectiveType||'').toLowerCase();
-    const downlink=Number(connection?.downlink||0);
-    const rtt=Number(connection?.rtt||0);
-    const saveData=!!connection?.saveData;
-    const p2pTrackers=String(import.meta.env.VITE_P2P_TRACKERS||'wss://tracker.novage.com.ua,wss://tracker.webtorrent.dev,wss://tracker.openwebtorrent.com').split(',').map(x=>x.trim()).filter(x=>/^wss:\/\//i.test(x));
-    const weakNetwork=saveData||/2g|slow-2g/.test(effectiveType)||(downlink>0&&downlink<2);
-    const p2pEligible=!saveData&&effectiveType==='4g'&&downlink>=5&&(!rtt||rtt<250)&&!!window.RTCPeerConnection&&!!window.MediaSource&&p2pTrackers.length>0;
-    const uploadEligible=p2pEligible&&downlink>=8&&(!rtt||rtt<120);
-    const profile=weakNetwork?'Low bandwidth · P2P off':p2pEligible?(uploadEligible?'Fast link · P2P assist + share':'Good link · P2P receive only'):(downlink>=5?'Balanced · HTTP adaptive':'Conservative buffer');
-    setNetworkProfile(profile);
+    let engine=null;
     setPeerCount(0);
+    setNetworkProfile('Standard playback · P2P paused');
     setLiveStatus('Connecting');
-    const tsUrl=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.ts';
-    const hlsUrl=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.m3u8';
-    const destroyHls=()=>{try{hls?.destroy();}catch{}hls=null;engineRef.current=null;};
-    const startMpegTs=()=>{
-      if(disposed)return;
-      destroyHls();
-      try{engineRef.current?.destroy();}catch{}
-      engineRef.current=null;
-      if(!window.mpegts||!window.mpegts.isSupported()){
-        setLiveStatus('This browser cannot play the available stream format');
-        return;
-      }
-      setLiveStatus(retries?'Recovering direct stream · attempt '+retries:'Using direct live stream');
-      const stashKB=weakNetwork?1024:(downlink>=8?384:768);
-      const engine=window.mpegts.createPlayer({type:'mpegts',isLive:true,url:tsUrl},{
-        enableWorker:true,enableStashBuffer:true,stashInitialSize:stashKB*1024,
-        liveBufferLatencyChasing:true,liveBufferLatencyMaxLatency:weakNetwork?15:9,liveBufferLatencyMinRemain:weakNetwork?5:2,
-        autoCleanupSourceBuffer:true,autoCleanupMaxBackwardDuration:60,
-        autoCleanupMinBackwardDuration:30,fixAudioTimestampGap:true
-      });
+    const url=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.ts';
+    if(window.mpegts&&window.mpegts.isSupported()){
+      engine=window.mpegts.createPlayer(
+        {type:'mpegts',isLive:true,url},
+        {enableWorker:true,enableStashBuffer:true,stashInitialSize:128}
+      );
       engineRef.current=engine;
       engine.attachMediaElement(video);
       engine.on(window.mpegts.Events.ERROR,()=>{
-        if(disposed)return;
-        if(retries<2){retries++;setLiveStatus('Direct stream interrupted · reconnecting');retryTimer=setTimeout(startMpegTs,1400*retries);}
-        else setLiveStatus('Stream unavailable · try another channel');
+        setLiveStatus('Stream interrupted · retry by selecting the channel again');
       });
       engine.load();
-      engine.play().catch(()=>setLiveStatus('Tap the video to start playback'));
-    };
-    const startHls=async()=>{
-      if(disposed)return;
-      if(!Hls.isSupported()){startMpegTs();return;}
-      setLiveStatus(p2pEligible?'Starting HLS · preparing peer network':'Starting adaptive HLS');
-      let HlsPlayer=Hls, p2pConfig=null;
-      if(p2pEligible){
-        try{
-          const {HlsJsP2PEngine}=await import('p2p-media-loader-hlsjs');
-          if(disposed)return;
-          HlsPlayer=HlsJsP2PEngine.injectMixin(Hls);
-          p2pEnabled=true;
-          p2pConfig={
-            core:{
-              swarmId:'jokstream-live-'+String(activeChannel.id),
-              isP2PDisabled:false,
-              isP2PUploadDisabled:!uploadEligible,
-              simultaneousHttpDownloads:2,
-              simultaneousP2PDownloads:uploadEligible?2:1,
-              p2pMaxPeers:uploadEligible?4:2,
-              httpDownloadInitialTimeoutMs:0,
-              highDemandTimeWindow:12,
-              httpDownloadTimeWindow:3000,
-              p2pDownloadTimeWindow:6000,
-              p2pNotReceivingBytesTimeoutMs:1800,
-              httpNotReceivingBytesTimeoutMs:3000,
-              p2pErrorRetries:1,
-              httpErrorRetries:3,
-              announceTrackers:p2pTrackers
-            },
-            onHlsJsCreated(instance){
-              const engine=instance.p2pEngine;
-              if(!engine?.addEventListener)return;
-              engine.addEventListener('onPeerConnect',(peer)=>{
-                if(disposed)return;
-                if(peer?.peerId)peerIds.add(peer.peerId);
-                setPeerCount(peerIds.size);
-                setLiveStatus('P2P assisting playback');
-              });
-              engine.addEventListener('onPeerClose',(peer)=>{
-                if(disposed)return;
-                if(peer?.peerId)peerIds.delete(peer.peerId);
-                setPeerCount(peerIds.size);
-                if(!peerIds.size)setLiveStatus('HLS playing · waiting for peers');
-              });
-              engine.addEventListener('onChunkDownloaded',(_bytes,source)=>{
-                if(!disposed&&String(source).toLowerCase().includes('p2p'))setLiveStatus('Receiving segments from peers');
-              });
-              engine.addEventListener('onTrackerError',()=>{
-                if(!disposed&&!peerIds.size)setLiveStatus('HLS playing · peer network unavailable');
-              });
-            }
-          };
-        }catch{
-          p2pEnabled=false;
-          HlsPlayer=Hls;
-          setLiveStatus('Adaptive HLS · peer engine unavailable');
-        }
-      }
-      if(disposed)return;
-      try{
-        const config={
-          enableWorker:true,lowLatencyMode:false,backBufferLength:30,
-          maxBufferLength:weakNetwork?35:25,
-          maxMaxBufferLength:weakNetwork?60:45,
-          maxBufferSize:weakNetwork?64*1000*1000:48*1000*1000,
-          startLevel:-1,capLevelToPlayerSize:true,
-          abrEwmaDefaultEstimate:weakNetwork?350000:1000000,
-          abrBandWidthFactor:0.8,abrBandWidthUpFactor:0.6,
-          maxBufferHole:0.5,nudgeMaxRetry:5,
-          liveSyncDurationCount:4,liveMaxLatencyDurationCount:12,
-          manifestLoadingTimeOut:20000,manifestLoadingMaxRetry:4,manifestLoadingRetryDelay:1000,
-          levelLoadingTimeOut:20000,levelLoadingMaxRetry:4,levelLoadingRetryDelay:1000,
-          fragLoadingTimeOut:30000,fragLoadingMaxRetry:5,fragLoadingRetryDelay:1000,fragLoadingMaxRetryTimeout:12000,
-          ...(p2pConfig?{p2p:p2pConfig}:{})
-        };
-        hls=new HlsPlayer(config);
-        engineRef.current=hls;
-        hls.on(Hls.Events.ERROR,(_event,data)=>{
-          if(disposed||!data?.fatal)return;
-          if(data.type===Hls.ErrorTypes.NETWORK_ERROR&&networkRetries<2){
-            networkRetries++;setLiveStatus('HLS network retry · '+networkRetries);hls.startLoad(-1);
-          }else if(data.type===Hls.ErrorTypes.MEDIA_ERROR&&mediaRetries<1){
-            mediaRetries++;setLiveStatus('Recovering video decoder');hls.recoverMediaError();
-          }else{
-            retries++;
-            setLiveStatus('Switching to direct stream for stability');startMpegTs();
-          }
-        });
-        hls.on(Hls.Events.MANIFEST_PARSED,()=>{
-          if(disposed)return;
-          setLiveStatus(p2pEnabled?'HLS ready · P2P enabled':'Adaptive HLS ready');
-          video.play().catch(()=>setLiveStatus('Tap the video to start playback'));
-        });
-        hls.attachMedia(video);
-        hls.loadSource(hlsUrl);
-      }catch{startMpegTs();}
-    };
-    const onPlaying=()=>{if(!disposed&&!peerIds.size)setLiveStatus(p2pEnabled?'Playing · peer network ready':'Playing smoothly');};
-    const onWaiting=()=>setLiveStatus('Buffering · adapting stream');
-    const onStalled=()=>setLiveStatus('Network stalled · recovering');
-    video.addEventListener('playing',onPlaying);
-    video.addEventListener('waiting',onWaiting);
-    video.addEventListener('stalled',onStalled);
-    startHls();
+      engine.play().then(()=>setLiveStatus('Playing · direct stream')).catch(()=>{
+        setLiveStatus('Tap the video to start playback');
+      });
+    }else{
+      const hlsUrl=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.m3u8';
+      video.src=hlsUrl;
+      video.play().then(()=>setLiveStatus('Playing · native HLS')).catch(()=>{
+        setLiveStatus('Tap the video to start playback');
+      });
+    }
     return()=>{
-      disposed=true;
-      if(retryTimer)clearTimeout(retryTimer);
-      video.removeEventListener('playing',onPlaying);
-      video.removeEventListener('waiting',onWaiting);
-      video.removeEventListener('stalled',onStalled);
-      destroyHls();
-      try{engineRef.current?.destroy();}catch{}
-      engineRef.current=null;
-      video.pause();video.removeAttribute('src');video.load();
+      try{engine?.destroy();}catch{}
+      if(engineRef.current===engine)engineRef.current=null;
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
     };
   },[activeChannel]);
   const filteredChannels=useMemo(()=>channels.filter(c=>(group==='All'||c.categoryName===group)&&c.name.toLowerCase().includes(channelQuery.toLowerCase())),[channels,group,channelQuery]);
