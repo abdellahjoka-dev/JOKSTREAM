@@ -169,16 +169,37 @@ function App() {
   useEffect(()=>{
     if(!activeChannel||!videoRef.current)return;
     const video=videoRef.current;
+    const hlsUrl=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.m3u8';
+    const tsUrl=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.ts';
+    let engine=null;
+    let disposed=false;
     try{engineRef.current?.destroy();}catch{}
-    const url=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.ts';
-    if(window.mpegts&&window.mpegts.isSupported()){
-      const engine=window.mpegts.createPlayer({type:'mpegts',isLive:true,url},{enableWorker:true,enableStashBuffer:true,stashInitialSize:128});
-      engineRef.current=engine;engine.attachMediaElement(video);engine.load();engine.play().catch(()=>setNotice('Tap the video to start playback.'));
+    engineRef.current=null;
+
+    // Prefer native HLS wherever the browser supports it (especially iPhone/iPad Safari).
+    // MSE-based MPEG-TS playback can expose audio while failing to decode/render video on iOS.
+    const nativeHls=video.canPlayType('application/vnd.apple.mpegurl')||video.canPlayType('application/x-mpegURL');
+    if(nativeHls){
+      video.src=hlsUrl;
+      video.load();
+      video.play().catch(()=>{if(!disposed)setNotice('Tap the video to start playback.');});
+    }else if(window.mpegts&&window.mpegts.isSupported()){
+      engine=window.mpegts.createPlayer({type:'mpegts',isLive:true,url:tsUrl},{enableWorker:true,enableStashBuffer:true,stashInitialSize:128});
+      engineRef.current=engine;
+      engine.attachMediaElement(video);
+      engine.load();
+      engine.play().catch(()=>{if(!disposed)setNotice('Tap the video to start playback.');});
     }else{
-      video.src=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.m3u8';
-      video.play().catch(()=>setNotice('Tap the video to start playback.'));
+      video.src=hlsUrl;
+      video.load();
+      video.play().catch(()=>{if(!disposed)setNotice('Tap the video to start playback.');});
     }
-    return()=>{try{engineRef.current?.destroy();engineRef.current=null;}catch{}};
+    return()=>{
+      disposed=true;
+      try{engine?.destroy();}catch{}
+      if(engineRef.current===engine)engineRef.current=null;
+      try{video.pause();video.removeAttribute('src');video.load();}catch{}
+    };
   },[activeChannel]);
   const filteredChannels=channels;
   const filteredSaved=saved.filter(x=>titleOf(x).toLowerCase().includes(search.toLowerCase()));
