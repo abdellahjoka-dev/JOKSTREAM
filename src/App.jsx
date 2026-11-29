@@ -64,7 +64,7 @@ function App() {
   const [section,setSection]=useState('Home');
   const [mobileMenu,setMobileMenu]=useState(false);
   const [search,setSearch]=useState('');
-  const [home,setHome]=useState({movies:[],shows:[]});
+  const [home,setHome]=useState({movies:[],shows:[],topMovies:[],topShows:[]});
   const [items,setItems]=useState([]);
   const [page,setPage]=useState(1);
   const [genreFilter,setGenreFilter]=useState('All');
@@ -105,7 +105,7 @@ function App() {
       ]);
       const movies=mr.filter(Boolean).sort((a,b)=>Date.parse(b.release_date||b.first_air_date||'')-Date.parse(a.release_date||a.first_air_date||''));
       const shows=tr.filter(Boolean).sort((a,b)=>Date.parse(b.release_date||b.first_air_date||'')-Date.parse(a.release_date||a.first_air_date||''));
-      setHome({movies,shows});
+      setHome({movies,shows,topMovies:[...movies].sort((a,b)=>Number(b.vote_average||0)-Number(a.vote_average||0)),topShows:[...shows].sort((a,b)=>Number(b.vote_average||0)-Number(a.vote_average||0))});
     } catch(e){setNotice('The catalogue is temporarily unavailable. '+e.message);}
     finally{setLoading(false);}
   },[]);
@@ -193,7 +193,7 @@ function App() {
   const go=label=>{setSection(label);setMobileMenu(false);setSearch('');setItems([]);setPage(1);setNotice('');};
   const startFullscreen=()=>{const el=playerWrap.current; if(el?.requestFullscreen)el.requestFullscreen().catch(()=>{});else if(el?.webkitRequestFullscreen)el.webkitRequestFullscreen();};
   const nav=[['Home',House],['Movies',Clapperboard],['Series',Tv],['Live TV',Radio],['My List',Bookmark]];
-  const rows=[['Latest Movies',home.movies],['Latest TV Shows',home.shows]];
+  const rows=[['Latest Movies',home.movies,'Movies'],['Top Rated Movies',home.topMovies,'Movies'],['Latest Series',home.shows,'Series'],['Top Rated Series',home.topShows,'Series']];
   const searchResults=[...home.movies,...home.shows].filter(x=>titleOf(x).toLowerCase().includes(search.toLowerCase()));
   return <div className="app-shell">
     <header className="topbar">
@@ -205,7 +205,7 @@ function App() {
     {player&&<main className="watch-page"><button className="back-link" onClick={()=>setPlayer(null)}><ArrowLeft size={18}/> Back to browsing</button><div className="watch-heading"><div><span className="eyebrow">NOW PLAYING</span><h1>{titleOf(player)}</h1><p>{player.media_type==='tv'?'Season '+player.season+' · Episode '+player.episode:yearOf(player)}</p></div><button className="icon-button" onClick={startFullscreen} aria-label="Fullscreen"><Maximize2/></button></div><div className="vod-stage" ref={playerWrap}><iframe title="JOKSTREAM video player" src={VIDSRC+'/embed/'+(player.media_type==='tv'?'tv/'+(player.imdb_id||player.id)+'/'+player.season+'/'+player.episode:'movie/'+(player.imdb_id||player.id))+'?autoplay=1&colour=e7bd58&ds_lang=ar,es,fr'+(player.media_type==='tv'?'&autonext=1':'')} allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/></div>{player.media_type==='tv'&&<div className="episode-tools"><label>Season <select value={season} onChange={e=>{setSeason(Number(e.target.value));setPlayer({...player,season:Number(e.target.value),episode:1});}}>{Array.from({length:Math.max(1,Number(player.number_of_seasons||player.vidsrc_seasons?.length||5))},(_,i)=><option value={i+1}>Season {i+1}</option>)}</select></label><label>Episode <select value={episode} onChange={e=>{setEpisode(Number(e.target.value));setPlayer({...player,season,episode:Number(e.target.value)});}}>{Array.from({length:30},(_,i)=><option value={i+1}>Episode {i+1}</option>)}</select></label><p>Use the Vidsrc player controls for subtitles and playback options.</p></div>}</main>}
     {!player&&<main className="page-content">
       {section==='Home'&&<><section className="hero"><div className="hero-copy"><span className="eyebrow"><Flame size={14}/> YOUR ENTERTAINMENT HUB</span><h1>Stories worth<br/><em>staying in for.</em></h1><p>Discover movies and series available to watch, all in one place.</p><div className="hero-actions"><button className="gold-button" onClick={()=>go('Movies')}><Play size={17} fill="currentColor"/> Explore Movies</button><button className="ghost-button" onClick={()=>go('Live TV')}><Radio size={17}/> Live TV</button></div></div><div className="hero-orbit"><div className="orbit-ring"/><div className="orbit-core"><span>J</span><small>JOKSTREAM</small></div><div className="orbit-tag">CINEMA · SERIES · LIVE</div></div></section>
-        {rows.map(([name,data])=><section className="content-section" key={name}><div className="section-head"><div><span className="eyebrow">DISCOVER</span><h2>{name}</h2></div><button onClick={()=>go(name.includes('Movies')?'Movies':'Series')}>View All <ChevronRight size={17}/></button></div><div className="poster-row">{data.slice(0,12).map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div></section>)}
+        {rows.map(([name,data,target])=><section className="content-section" key={name}><div className="section-head"><div><span className="eyebrow">DISCOVER</span><h2>{name}</h2></div><button onClick={()=>go(target)}>See All</button></div><div className="poster-row">{data.slice(0,15).map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div></section>)}
         <section className="spotlight-strip"><div><span className="eyebrow">JOKSTREAM SPOTLIGHT</span><h2>Live moments. One destination.</h2><p>Jump into the live channel lineup.</p></div><button className="gold-button" onClick={()=>go('Live TV')}><Radio size={17}/> Open Live TV</button></section>
       </>}
       {(section==='Movies'||section==='Series')&&<><div className="page-title"><span className="eyebrow">BROWSE COLLECTION</span><h1>{section}</h1><p>Only titles confirmed in the connected video catalogue are shown.</p></div><div className="catalog-filters"><label>Genre <select value={genreFilter} onChange={e=>setGenreFilter(e.target.value)}><option>All</option>{availableGenres.map(g=><option key={g}>{g}</option>)}</select></label><label>Production company <select value={companyFilter} onChange={e=>setCompanyFilter(e.target.value)}><option>All</option>{availableCompanies.map(c=><option key={c}>{c}</option>)}</select></label><span>Newest first</span></div><div className="poster-grid">{filteredItems.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>{loading&&<div className="loading"><LoaderCircle className="spin"/> Loading catalogue…</div>}<div className="catalog-pagination"><button className="outline-button" disabled={loading||page<=1} onClick={()=>loadBrowse(section==='Movies'?'movie':'tv',page-1,false)}>Back</button><span>Page {page}</span><button className="outline-button" disabled={loading||items.length<15} onClick={()=>loadBrowse(section==='Movies'?'movie':'tv',page+1,false)}>Next</button></div></>}
