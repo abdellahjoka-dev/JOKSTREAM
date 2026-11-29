@@ -173,6 +173,9 @@ function App() {
     const tsUrl=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.ts';
     let engine=null;
     let disposed=false;
+    const onVideoError=()=>{if(!disposed){const e=video.error;setNotice('Video element error '+(e?.code||'unknown')+(e?.message?': '+e.message:''));}};
+    video.addEventListener('error',onVideoError);
+    setNotice('Connecting to '+activeChannel.name+' · channel '+activeChannel.id+'…');
     try{engineRef.current?.destroy();}catch{}
     engineRef.current=null;
 
@@ -188,8 +191,16 @@ function App() {
       engine=window.mpegts.createPlayer({type:'mpegts',isLive:true,url:tsUrl},{enableWorker:true,enableStashBuffer:true,stashInitialSize:128});
       engineRef.current=engine;
       engine.attachMediaElement(video);
+      if(window.mpegts.Events?.ERROR)engine.on(window.mpegts.Events.ERROR,(type,detail,info)=>{
+        if(disposed)return;
+        const status=info?.code||info?.response?.code||'';
+        setNotice('MPEG-TS error: '+String(detail||type||'unknown')+(status?' · HTTP '+status:'')+' · channel '+activeChannel.id);
+      });
+      if(window.mpegts.Events?.LOADING_COMPLETE)engine.on(window.mpegts.Events.LOADING_COMPLETE,()=>{
+        if(!disposed)setNotice('Stream ended · channel '+activeChannel.id);
+      });
       engine.load();
-      engine.play().catch(()=>{if(!disposed)setNotice('Tap the video to start playback.');});
+      engine.play().then(()=>{if(!disposed)setNotice('Stream request started · '+activeChannel.name);}).catch(e=>{if(!disposed)setNotice('Playback start failed: '+(e?.message||'tap the video')+' · channel '+activeChannel.id);});
     }else{
       video.src=hlsUrl;
       video.load();
@@ -197,6 +208,7 @@ function App() {
     }
     return()=>{
       disposed=true;
+      video.removeEventListener('error',onVideoError);
       try{engine?.destroy();}catch{}
       if(engineRef.current===engine)engineRef.current=null;
       try{video.pause();video.removeAttribute('src');video.load();}catch{}
