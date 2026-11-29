@@ -79,6 +79,8 @@ function App() {
   const [channelTotal,setChannelTotal]=useState(0);
   const [visibleChannelCount,setVisibleChannelCount]=useState(120);
   const channelLoadRef=useRef(false);
+  const nextCatalogPageRef=useRef(1);
+  const catalogTotalPagesRef=useRef(0);
   const [group,setGroup]=useState('All');
   const [channelQuery,setChannelQuery]=useState('');
   const [activeChannel,setActiveChannel]=useState(null);
@@ -117,9 +119,12 @@ function App() {
   },[]);
   const loadChannels=useCallback(async()=>{
     if(channelLoadRef.current)return;
+    if(catalogTotalPagesRef.current&&nextCatalogPageRef.current>catalogTotalPagesRef.current){
+      setNotice('All '+channelTotal.toLocaleString()+' live channels are already loaded.');
+      return;
+    }
     channelLoadRef.current=true;
     setLiveLoading(true);setNotice('');
-    setChannels([]);setGroups(['All']);setChannelTotal(0);setVisibleChannelCount(120);
     const normalize=(rows)=>rows.map(x=>({id:String(x.stream_id??x.id??x.streamId??''),name:x.name||x.title||'Channel',categoryName:x.category_name||x.categoryName||'Other',logo:''})).filter(x=>x.id);
     const append=(incoming)=>{
       const batch=normalize(incoming);
@@ -128,27 +133,42 @@ function App() {
     };
     const fetchPage=async(page)=>{
       let lastError;
-      for(let attempt=0;attempt<3;attempt++){
-        try{return await json(API+'/api/catalog?kind=live&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000),cache:'no-store'});}
-        catch(error){lastError=error;if(attempt<2)await new Promise(resolve=>setTimeout(resolve,500*(attempt+1)));}
+      for(let attempt=0;attempt<5;attempt++){
+        try{
+          const data=await json(API+'/api/catalog?kind=live&page='+page+'&limit=100',{signal:AbortSignal.timeout(45000),cache:'no-store'});
+          if(!data||data.ok!==true||!Array.isArray(data.items))throw new Error('Invalid catalog response');
+          return data;
+        }catch(error){
+          lastError=error;
+          if(attempt<4)await new Promise(resolve=>setTimeout(resolve,[800,1600,3200,6000][attempt]));
+        }
       }
-      throw lastError||new Error('Catalog page '+page+' failed');
+      throw new Error('Page '+page+' failed after 5 attempts: '+(lastError?.message||'network error'));
     };
     try{
-      const first=await fetchPage(1);
-      append(first.items||[]);
-      const total=Number(first.total||first.items?.length||0);
-      setChannelTotal(total);
-      const totalPages=Math.ceil(total/100);
-      for(let page=2;page<=totalPages;page+=4){
-        const pages=Array.from({length:Math.min(4,totalPages-page+1)},(_,i)=>page+i);
-        const results=await Promise.all(pages.map(fetchPage));
-        results.forEach(data=>append(data.items||[]));
+      if(!catalogTotalPagesRef.current){
+        const first=await fetchPage(1);
+        append(first.items);
+        const total=Number(first.total||first.items.length||0);
+        setChannelTotal(total);
+        catalogTotalPagesRef.current=Math.ceil(total/100);
+        nextCatalogPageRef.current=2;
       }
-      if(!total)setNotice('No live channels are currently available.');
-    }catch(error){setNotice('Some catalog pages could not be reached. The channels already loaded remain available; tap refresh to retry. '+(error?.message||''));}
-    finally{setLiveLoading(false);channelLoadRef.current=false;}
-  },[]);
+      while(nextCatalogPageRef.current<=catalogTotalPagesRef.current){
+        const page=nextCatalogPageRef.current;
+        const data=await fetchPage(page);
+        append(data.items);
+        nextCatalogPageRef.current=page+1;
+        if(page%5===0)await new Promise(resolve=>setTimeout(resolve,150));
+      }
+      setNotice('All '+(channelTotal||0).toLocaleString()+' live channels loaded successfully.');
+    }catch(error){
+      setNotice('Loaded channels are saved. Loading paused at page '+nextCatalogPageRef.current+'; tap refresh to continue from this page. '+(error?.message||''));
+    }finally{
+      setLiveLoading(false);
+      channelLoadRef.current=false;
+    }
+  },[channelTotal]);
   useEffect(()=>{loadHome();},[loadHome]);
   useEffect(()=>{if(section==='Movies')loadBrowse('movie',1);if(section==='Series')loadBrowse('tv',1);if(section==='Live TV'&&!channels.length)loadChannels();},[section]);
   useEffect(()=>()=>{try{engineRef.current?.destroy();}catch{}},[]);
