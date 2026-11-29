@@ -130,15 +130,26 @@ function App() {
     setLiveLoading(true);setNotice('');setLiveError('');
     try{
       const all=[];
-      const first=await json(API+'/api/catalog?kind=live&page=1&limit=100',{signal:AbortSignal.timeout(20000)});
+      let first, catalogError;
+      try{first=await json(API+'/api/catalog?kind=live&page=1&limit=100',{signal:AbortSignal.timeout(20000)});}catch(e){catalogError=e;}
+      if(!first||!Array.isArray(first.items)){
+        try{first=await json(API+'/api?action=get_live_streams&page=1&limit=100',{signal:AbortSignal.timeout(20000)});}catch(e){throw new Error('Both live catalog routes failed: '+(e?.message||catalogError?.message||'network error'));}
+      }
       if(first.ok===false)throw new Error(first.error||'The IPTV gateway rejected the channel request.');
-      if(!Array.isArray(first.items))throw new Error('The IPTV gateway returned an unexpected catalog format.');
+      if(!Array.isArray(first.items))throw new Error('The IPTV gateway returned an unexpected channel-list format.');
+      if(!Array.isArray(first.categories)){
+        try{const c=await json(API+'/api?action=get_live_categories&page=1&limit=500',{signal:AbortSignal.timeout(15000)});first.categories=c.items||[];}catch{first.categories=[];}
+      }
       const categoryMap=new Map((first.categories||[]).map(c=>[String(c.category_id??c.categoryId??''),c.category_name||c.name||'Other']));
       all.push(...(first.items||[]));
       const totalPages=Math.ceil(Number(first.total||all.length)/100);
       for(let p=2;p<=totalPages;p+=6){
-        const batch=await Promise.all(Array.from({length:Math.min(4,totalPages-p+1)},(_,i)=>json(API+'/api/catalog?kind=live&page='+(p+i)+'&limit=100',{signal:AbortSignal.timeout(20000)})));
-        batch.forEach(d=>{if(d.ok===false)throw new Error(d.error||'A channel page could not be loaded.');});
+        const batch=await Promise.all(Array.from({length:Math.min(4,totalPages-p+1)},async(_,i)=>{
+          const page=p+i;
+          try{return await json(API+'/api/catalog?kind=live&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});}
+          catch{return await json(API+'/api?action=get_live_streams&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});}
+        }));
+        batch.forEach(d=>{if(d.ok===false||!Array.isArray(d.items))throw new Error(d.error||'A channel page could not be loaded.');});
         batch.forEach(d=>all.push(...(d.items||[])));
       }
       const normalized=all.map(x=>{
@@ -220,7 +231,7 @@ function App() {
     {mobileMenu&&<nav className="mobile-nav">{nav.map(([n,I])=><button key={n} onClick={()=>go(n)}><I size={18}/>{n}</button>)}</nav>}
     {player&&<main className="watch-page"><button className="back-link" onClick={()=>setPlayer(null)}><ArrowLeft size={18}/> Back to browsing</button><div className="watch-heading"><div><span className="eyebrow">NOW PLAYING</span><h1>{titleOf(player)}</h1><p>{player.media_type==='tv'?'Season '+player.season+' · Episode '+player.episode:yearOf(player)}</p></div><button className="icon-button" onClick={startFullscreen} aria-label="Fullscreen"><Maximize2/></button></div><div className="vod-stage" ref={playerWrap}><iframe title="JOKSTREAM video player" src={VIDSRC+'/embed/'+(player.media_type==='tv'?'tv/'+(player.imdb_id||player.id)+'/'+player.season+'/'+player.episode:'movie/'+(player.imdb_id||player.id))+'?autoplay=1&colour=e7bd58&ds_lang=ar,es,fr'+(player.media_type==='tv'?'&autonext=1':'')} allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/></div>{player.media_type==='tv'&&<div className="episode-tools"><label>Season <select value={season} onChange={e=>{setSeason(Number(e.target.value));setPlayer({...player,season:Number(e.target.value),episode:1});}}>{Array.from({length:Math.max(1,Number(player.number_of_seasons||player.vidsrc_seasons?.length||5))},(_,i)=><option value={i+1}>Season {i+1}</option>)}</select></label><label>Episode <select value={episode} onChange={e=>{setEpisode(Number(e.target.value));setPlayer({...player,season,episode:Number(e.target.value)});}}>{Array.from({length:30},(_,i)=><option value={i+1}>Episode {i+1}</option>)}</select></label><p>Use the Vidsrc player controls for subtitles and playback options.</p></div>}</main>}
     {!player&&<main className="page-content">
-      {section==='Home'&&<><section className="hero hero-carousel" style={activeHero?.image?{backgroundImage:'linear-gradient(90deg,#08090bf5 0%,#08090bdc 43%,#08090b45 100%),url('+JSON.stringify(activeHero.image)+')'}:{}}><div className="hero-copy"><span className="eyebrow"><Flame size={14}/> {activeHero?.kind||'JOKSTREAM FEATURED'}</span><h1>{activeHero?.title||'Stories worth'}<br/><em>{activeHero?.item?'': 'staying in for.'}</em></h1><p>{activeHero?.description||'Discover movies, series and live broadcasts in one place.'}</p><div className="hero-actions"><button className="gold-button" onClick={()=>activeHero?.live?go('Live TV'):activeHero?.item?setSelected(activeHero.item):go('Movies')}><Play size={17} fill="currentColor"/> {activeHero?.live?'Explore Live TV':activeHero?.item?'View Details':'Explore Movies'}</button><button className="ghost-button" onClick={()=>go('Live TV')}><Radio size={17}/> Live TV</button></div><div className="hero-dots">{heroSlides.map((slide,i)=><button key={i} aria-label={'Show banner '+(i+1)} className={i===heroIndex?'active':''} onClick={()=>setHeroIndex(i)}/>)}</div></div><div className="hero-carousel-meta"><span>JOKSTREAM ORIGINAL DISCOVERY</span><strong>{String((heroIndex%Math.max(1,heroSlides.length))+1).padStart(2,'0')} / {String(Math.max(1,heroSlides.length)).padStart(2,'0')}</strong></div></section>
+      {section==='Home'&&<><section className="hero hero-carousel" style={activeHero?.image?{backgroundImage:'linear-gradient(90deg,#08090bf5 0%,#08090bdc 43%,#08090b45 100%),url('+JSON.stringify(activeHero.image)+')'}:{}}><div className="hero-copy"><span className="eyebrow"><Flame size={14}/> {activeHero?.kind||'JOKSTREAM FEATURED'}</span><h1>{activeHero?.item?activeHero.title:activeHero?.live?'Live moments,':'Stories worth'}<br/><em>{activeHero?.item?'Now on JOKSTREAM.':activeHero?.live?'all in one place.':'staying in for.'}</em></h1><p>{activeHero?.description||'Discover movies, series and live broadcasts in one place.'}</p><div className="hero-actions"><button className="gold-button" onClick={()=>activeHero?.live?go('Live TV'):activeHero?.item?setSelected(activeHero.item):go('Movies')}><Play size={17} fill="currentColor"/> {activeHero?.live?'Explore Live TV':activeHero?.item?'View Details':'Explore Movies'}</button><button className="ghost-button" onClick={()=>go('Live TV')}><Radio size={17}/> Live TV</button></div><div className="hero-dots">{heroSlides.map((slide,i)=><button key={i} aria-label={'Show banner '+(i+1)} className={i===heroIndex?'active':''} onClick={()=>setHeroIndex(i)}/>)}</div></div><div className="hero-carousel-meta"><span>JOKSTREAM ORIGINAL DISCOVERY</span><strong>{String((heroIndex%Math.max(1,heroSlides.length))+1).padStart(2,'0')} / {String(Math.max(1,heroSlides.length)).padStart(2,'0')}</strong></div></section>
         {rows.map(([name,data,target])=><section className="content-section" key={name}><div className="section-head"><div><span className="eyebrow">DISCOVER</span><h2>{name}</h2></div><button onClick={()=>go(target)}>See All</button></div><div className="poster-row">{data.slice(0,15).map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div></section>)}
         <section className="spotlight-strip"><div><span className="eyebrow">JOKSTREAM SPOTLIGHT</span><h2>Live moments. One destination.</h2><p>Jump into the live channel lineup.</p></div><button className="gold-button" onClick={()=>go('Live TV')}><Radio size={17}/> Open Live TV</button></section>
       </>}
