@@ -163,7 +163,6 @@ function App() {
     finally{setLiveLoading(false);}
   },[]);
   useEffect(()=>{loadHome();},[loadHome]);
-  useEffect(()=>{if(heroSlides.length<2)return;const id=setInterval(()=>setHeroIndex(i=>(i+1)%heroSlides.length),6500);return()=>clearInterval(id);},[heroSlides.length]);
   useEffect(()=>{
     if(!selected||selected.media_type!=='tv'){setSeasonDetails([]);return;}
     const available=(selected.seasons||selected.vidsrc_seasons||[]).filter(x=>Number(x.season_number??x.season??0)>0);
@@ -211,6 +210,7 @@ function App() {
     return [...fresh.map(item=>({kind:item.media_type==='tv'?'NEW SERIES':'NEW MOVIE',title:titleOf(item),description:item.overview||'Discover the latest title available to watch on JOKSTREAM.',image:posterOf(item.backdrop_path||item.poster_path,'w1280'),item})),{kind:'LIVE BROADCAST',title:'Live moments, all in one place.',description:'Explore live channels and stay connected to the broadcasts that matter.',image:'',live:true}];
   },[home]);
   const activeHero=heroSlides.length?heroSlides[heroIndex%heroSlides.length]:null;
+  useEffect(()=>{if(heroSlides.length<2)return;const id=setInterval(()=>setHeroIndex(i=>(i+1)%heroSlides.length),6500);return()=>clearInterval(id);},[heroSlides.length]);
   return <div className="app-shell">
     <header className="topbar">
       <button className="brand" onClick={()=>go('Home')}><span className="brand-mark">J</span><span>JOK<span>STREAM</span></span></button>
