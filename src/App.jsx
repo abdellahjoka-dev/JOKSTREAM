@@ -60,8 +60,8 @@ const sortPlaylistGroups = names => {
   ]);
   const bucket = name => {
     const n=String(name||'').trim().toLowerCase();
-    if (/^(usa|u\\.s\\.a\\.?|us|united states|america)(\\b|\\s|[-_])/.test(n) || /\\b(usa|united states)\\b/.test(n)) return 0;
-    if (/\\b(sports?|bein|espn|fox sports|sky sports|sport tv|dazn)\\b/.test(n)) return 1;
+    if (/^(usa|u\.s\.a\.?|us|united states|america)(\b|\\s|[-_])/.test(n) || /\b(usa|united states)\b/.test(n)) return 0;
+    if (/\b(sports?|bein|espn|fox sports|sky sports|sport tv|dazn)\b/.test(n)) return 1;
     if (countryNames.has(n) || Array.from(countryNames).some(country=>n===country+' channels'||n.startsWith(country+' ')||n.startsWith(country+' -'))) return 2;
     return 3;
   };
