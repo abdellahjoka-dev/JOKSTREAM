@@ -80,6 +80,7 @@ function App() {
   const [channelQuery,setChannelQuery]=useState('');
   const [activeChannel,setActiveChannel]=useState(null);
   const [liveLoading,setLiveLoading]=useState(false);
+  const [visibleChannelLimit,setVisibleChannelLimit]=useState(120);
   const videoRef=useRef(null);
   const engineRef=useRef(null);
   const playerWrap=useRef(null);
@@ -119,7 +120,7 @@ function App() {
       const first=await json(API+'/api/catalog?kind=live&page=1&limit=100',{signal:AbortSignal.timeout(15000)});
       const categoryMap=new Map((first.categories||[]).map(c=>[String(c.category_id??c.categoryId??''),c.category_name||c.name||'Other']));
       all.push(...(first.items||[]));
-      const totalPages=Math.min(40,Math.ceil(Number(first.total||all.length)/100));
+      const totalPages=Math.ceil(Number(first.total||all.length)/100);
       for(let p=2;p<=totalPages;p+=6){
         const batch=await Promise.all(Array.from({length:Math.min(6,totalPages-p+1)},(_,i)=>json(API+'/api/catalog?kind=live&page='+(p+i)+'&limit=100',{signal:AbortSignal.timeout(15000)})));
         batch.forEach(d=>all.push(...(d.items||[])));
@@ -137,6 +138,7 @@ function App() {
       const names=Array.from(new Set(normalized.map(x=>x.categoryName))).filter(x=>x!=='Other').sort();
       if(normalized.some(x=>x.categoryName==='Other'))names.push('Other');
       setChannels(normalized);
+      setVisibleChannelLimit(120);
       setGroups(['All',...names]);
       setGroup('All');
       if(!normalized.length)setNotice('No live channels are currently available.');
@@ -163,6 +165,8 @@ function App() {
     return()=>{try{engineRef.current?.destroy();engineRef.current=null;}catch{}};
   },[activeChannel]);
   const filteredChannels=useMemo(()=>channels.filter(c=>(group==='All'||c.categoryName===group)&&c.name.toLowerCase().includes(channelQuery.toLowerCase())),[channels,group,channelQuery]);
+  const visibleChannels=useMemo(()=>filteredChannels.slice(0,visibleChannelLimit),[filteredChannels,visibleChannelLimit]);
+  useEffect(()=>{setVisibleChannelLimit(120);},[group,channelQuery]);
   const filteredSaved=saved.filter(x=>titleOf(x).toLowerCase().includes(search.toLowerCase()));
   const go=label=>{setSection(label);setMobileMenu(false);setSearch('');setItems([]);setPage(1);setNotice('');};
   const startFullscreen=()=>{const el=playerWrap.current; if(el?.requestFullscreen)el.requestFullscreen().catch(()=>{});else if(el?.webkitRequestFullscreen)el.webkitRequestFullscreen();};
@@ -183,7 +187,7 @@ function App() {
         <section className="spotlight-strip"><div><span className="eyebrow">JOKSTREAM SPOTLIGHT</span><h2>Live moments. One destination.</h2><p>Jump into the live channel lineup.</p></div><button className="gold-button" onClick={()=>go('Live TV')}><Radio size={17}/> Open Live TV</button></section>
       </>}
       {(section==='Movies'||section==='Series')&&<><div className="page-title"><span className="eyebrow">BROWSE COLLECTION</span><h1>{section}</h1><p>Only titles confirmed in the connected video catalogue are shown.</p></div><div className="poster-grid">{items.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>{loading&&<div className="loading"><LoaderCircle className="spin"/> Loading catalogue…</div>}<div className="load-more"><button className="outline-button" disabled={loading} onClick={()=>loadBrowse(section==='Movies'?'movie':'tv',page+1,true)}>Load More <ChevronRight size={17}/></button></div></>}
-      {section==='Live TV'&&<><div className="page-title"><span className="eyebrow">LIVE BROADCAST</span><h1>Live TV</h1><p>Browse your channel lineup and switch channels without leaving the player.</p></div><div className="live-layout"><section className="live-player"><div className="live-screen">{activeChannel?<video ref={videoRef} controls playsInline autoPlay/>:<div className="live-placeholder"><Radio size={42}/><h3>Select a channel</h3><p>Your live stream will appear here.</p></div>}</div><div className="live-now"><div><span className="live-dot"/> {activeChannel?'LIVE NOW':'READY'}</div><h2>{activeChannel?.name||'JOKSTREAM Live'}</h2></div></section><aside className="channel-panel"><div className="channel-panel-head"><h3>Channels <span>{channels.length}</span></h3><button className="icon-button" onClick={loadChannels} disabled={liveLoading}><RefreshCw size={17}/></button></div><label className="channel-search"><Search size={16}/><input value={channelQuery} onChange={e=>setChannelQuery(e.target.value)} placeholder="Find a channel"/></label><div className="group-tabs">{groups.map(g=><button key={g} className={group===g?'chosen':''} onClick={()=>setGroup(g)}>{g}</button>)}</div><div className="channel-list">{filteredChannels.map(ch=><button key={ch.id} className={activeChannel?.id===ch.id?'selected-channel':''} onClick={()=>playChannel(ch)}><span className="channel-logo">{ch.logo?<img src={ch.logo} loading="lazy"/>:<Radio size={18}/>}</span><span>{ch.name}<small>{ch.categoryName}</small></span><Play size={15}/></button>)}</div></aside></div>{liveLoading&&<div className="loading"><LoaderCircle className="spin"/> Loading channels…</div>}</>}
+      {section==='Live TV'&&<><div className="page-title"><span className="eyebrow">LIVE BROADCAST</span><h1>Live TV</h1><p>Browse your channel lineup and switch channels without leaving the player.</p></div><div className="live-layout"><section className="live-player"><div className="live-screen">{activeChannel?<video ref={videoRef} controls playsInline autoPlay/>:<div className="live-placeholder"><Radio size={42}/><h3>Select a channel</h3><p>Your live stream will appear here.</p></div>}</div><div className="live-now"><div><span className="live-dot"/> {activeChannel?'LIVE NOW':'READY'}</div><h2>{activeChannel?.name||'JOKSTREAM Live'}</h2></div></section><aside className="channel-panel"><div className="channel-panel-head"><h3>Channels <span>{channels.length}</span></h3><button className="icon-button" onClick={loadChannels} disabled={liveLoading}><RefreshCw size={17}/></button></div><label className="channel-search"><Search size={16}/><input value={channelQuery} onChange={e=>setChannelQuery(e.target.value)} placeholder="Find a channel"/></label><div className="group-tabs">{groups.map(g=><button key={g} className={group===g?'chosen':''} onClick={()=>setGroup(g)}>{g}</button>)}</div><div className="channel-list">{visibleChannels.map(ch=><button key={ch.id} className={activeChannel?.id===ch.id?'selected-channel':''} onClick={()=>playChannel(ch)}><span className="channel-logo">{ch.logo?<img src={ch.logo} loading="lazy"/>:<Radio size={18}/>}</span><span>{ch.name}<small>{ch.categoryName}</small></span><Play size={15}/></button>)}{filteredChannels.length>visibleChannelLimit&&<button className="outline-button channel-more" onClick={()=>setVisibleChannelLimit(n=>n+120)}>Show more channels ({filteredChannels.length-visibleChannelLimit} remaining)</button>}</div></aside></div>{liveLoading&&<div className="loading"><LoaderCircle className="spin"/> Loading channels…</div>}</>}
       {section==='My List'&&<><div className="page-title"><span className="eyebrow">YOUR COLLECTION</span><h1>My List</h1><p>Titles you have saved for later.</p></div>{filteredSaved.length?<div className="poster-grid">{filteredSaved.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>:<div className="empty-state"><Bookmark size={35}/><h3>Your list is waiting</h3><p>Save a movie or series to find it here.</p></div>}</>}
       {search&&section==='Home'&&<section className="search-results"><div className="section-head"><h2>Search results</h2></div>{searchResults.length?<div className="poster-row">{searchResults.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>:<p className="muted">Search within the latest loaded catalogue.</p>}</section>}
       {notice&&<div className="notice"><Info size={17}/>{notice}</div>}
