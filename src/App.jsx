@@ -93,12 +93,14 @@ function App() {
   const loadHome=useCallback(async()=>{
     setLoading(true); setNotice('');
     try {
-      const [m,t]=await Promise.all([providerPage('movie',1),providerPage('tv',1)]);
+      const [m1,t1,m2,t2]=await Promise.all([providerPage('movie',1),providerPage('tv',1),providerPage('movie',2),providerPage('tv',2)]);
       const [mr,tr]=await Promise.all([
-        Promise.all((m.result||[]).slice(0,12).map(x=>resolveTitle(x,'movie'))),
-        Promise.all((t.result||[]).slice(0,12).map(x=>resolveTitle(x,'tv')))
+        Promise.all([...(m1.result||[]),...(m2.result||[])].slice(0,30).map(x=>resolveTitle(x,'movie'))),
+        Promise.all([...(t1.result||[]),...(t2.result||[])].slice(0,30).map(x=>resolveTitle(x,'tv')))
       ]);
-      setHome({movies:mr.filter(Boolean),shows:tr.filter(Boolean)});
+      const movies=mr.filter(Boolean).sort((a,b)=>Date.parse(b.release_date||b.first_air_date||'')-Date.parse(a.release_date||a.first_air_date||''));
+      const shows=tr.filter(Boolean).sort((a,b)=>Date.parse(b.release_date||b.first_air_date||'')-Date.parse(a.release_date||a.first_air_date||''));
+      setHome({movies,shows});
     } catch(e){setNotice('The catalogue is temporarily unavailable. '+e.message);}
     finally{setLoading(false);}
   },[]);
@@ -106,9 +108,9 @@ function App() {
     setLoading(true);setNotice('');
     try{
       const data=await providerPage(type,next);
-      const resolved=await Promise.all((data.result||[]).slice(0,20).map(x=>resolveTitle(x,type)));
-      const good=resolved.filter(Boolean);
-      setItems(old=>append?[...old,...good]:good);setPage(next);
+      const resolved=await Promise.all((data.result||[]).slice(0,15).map(x=>resolveTitle(x,type)));
+      const good=resolved.filter(Boolean).sort((a,b)=>Date.parse(b.release_date||b.first_air_date||'')-Date.parse(a.release_date||a.first_air_date||''));
+      setItems(good);setPage(next);
       if(!good.length&&!append)setNotice('No available titles were returned by the video catalogue.');
     }catch(e){setNotice('Could not load titles. '+e.message);}
     finally{setLoading(false);}
