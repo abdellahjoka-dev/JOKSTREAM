@@ -43,3 +43,56 @@
 .episode-list strong{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .episode-list small{display:block;color:#9b9da3;font-size:9px;margin-top:4px}
 @media(max-width:700px){.live-browser{grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:8px}.playlist-panel,.channel-panel-browser{height:390px}.playlist-list button{padding:11px 9px;font-size:10px}.playlist-list button small{font-size:9px}.channel-panel-browser .channel-search{margin:8px}.channel-panel-browser .channel-list{padding:0 6px 8px}.catalog-filters{gap:8px}.catalog-filters label{width:100%;justify-content:space-between}.catalog-filters select{max-width:62%;flex:1}.catalog-filters>span{margin-left:0}.episode-list{grid-template-columns:1fr}.season-heading{align-items:flex-start;flex-direction:column}.season-heading select{max-width:100%;width:100%}}
+
+
+/* Official homepage carousel and live browser refinement */
+.hero.hero-carousel{min-height:480px;background-size:cover;background-position:center;background-repeat:no-repeat;transition:background-image .5s ease;isolation:isolate}
+.hero.hero-carousel:before{content:'';position:absolute;inset:0;background:linear-gradient(90deg,#08090bf5 0%,#08090bdc 42%,#08090b35 100%);z-index:0;pointer-events:none}
+.hero.hero-carousel:after{z-index:1}
+.hero-carousel .hero-copy{max-width:620px}
+.hero-carousel .hero-copy h1{max-width:650px;font-size:clamp(38px,5.4vw,68px);overflow-wrap:anywhere}
+.hero-carousel .hero-copy p{max-width:500px;min-height:48px}
+.hero-dots{display:flex;align-items:center;gap:8px;margin-top:24px}
+.hero-dots button{width:7px;height:7px;padding:0;border:0;border-radius:20px;background:#ffffff55;transition:width .2s,background .2s}
+.hero-dots button.active{width:28px;background:var(--gold);box-shadow:0 0 12px #ffd21f88}
+.hero-carousel-meta{position:absolute;right:26px;bottom:24px;z-index:2;display:flex;align-items:center;gap:14px;color:#d4c38e;font-size:9px;letter-spacing:2px}
+.hero-carousel-meta strong{font-size:11px;color:var(--gold)}
+.catalog-pagination button:not(:disabled){border-color:#ffd21f66}
+.live-browser{grid-template-columns:minmax(210px,.78fr) minmax(0,1.42fr)}
+.playlist-panel,.channel-panel-browser{min-width:0}
+.channel-panel-browser{padding:0;max-height:none}
+.channel-panel-browser>.channel-panel-head{padding:15px 15px 0;min-height:48px}
+.channel-panel-browser .channel-panel-head h3{margin-bottom:8px}
+.channel-search-wrap{padding:8px 14px 10px;border-bottom:1px solid #ffffff10;background:#0d0f11}
+.channel-search-wrap .channel-search{margin:0;width:100%;min-width:0;background:#090b0d;border-color:#343638}
+.channel-search-wrap .channel-search input{min-width:0;width:100%}
+.channel-search-hint{display:block;color:#777b80;font-size:8px;letter-spacing:1.7px;margin:6px 2px 0}
+.channel-panel-browser .channel-list{padding:8px 10px 12px;min-height:0;flex:1}
+.channel-panel-browser .channel-list>button{min-width:0}
+.channel-panel-browser .channel-list>button>span:nth-child(2){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.channel-panel-browser .channel-list small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.live-notice{display:flex;gap:12px;align-items:center}
+.live-notice span{flex:1;min-width:0}
+.live-notice .outline-button{padding:8px 12px;flex:none}
+@media(max-width:700px){
+ .hero.hero-carousel{min-height:430px;margin:16px 0 42px;padding:25px 20px;align-items:flex-end;background-position:58% center}
+ .hero-carousel .hero-copy{max-width:100%}
+ .hero-carousel .hero-copy h1{font-size:clamp(35px,10vw,49px);letter-spacing:-1.7px}
+ .hero-carousel .hero-copy p{font-size:12px;min-height:42px}
+ .hero-carousel-meta{right:14px;bottom:14px;font-size:7px;gap:8px}
+ .hero-dots{margin-top:17px}
+ .live-browser{grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:8px}
+ .playlist-panel,.channel-panel-browser{height:390px}
+ .channel-panel-browser>.channel-panel-head{padding:11px 9px 0}
+ .channel-panel-browser .channel-panel-head h3{font-size:12px}
+ .channel-search-wrap{padding:7px 7px 8px}
+ .channel-search-wrap .channel-search{gap:5px;padding:8px 7px}
+ .channel-search-wrap .channel-search input{font-size:10px}
+ .channel-search-hint{font-size:7px}
+ .channel-panel-browser .channel-list{padding:5px 5px 8px}
+ .channel-panel-browser .channel-list>button{gap:6px;padding:8px 5px;font-size:10px}
+ .channel-panel-browser .channel-logo{width:28px;height:27px;flex:none}
+ .live-notice{align-items:flex-start;flex-wrap:wrap}
+ .live-notice span{flex-basis:calc(100% - 35px)}
+ .live-notice .outline-button{margin-left:28px}
+}
