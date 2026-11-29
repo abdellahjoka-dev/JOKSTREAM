@@ -9,6 +9,41 @@ const API = 'https://jokstream-api.abdonarjah.workers.dev';
 const FLIX = 'https://jokflix.abdonarjah.workers.dev';
 const VIDSRC = 'https://vidsrc.sh';
 const IMAGE = 'https://image.tmdb.org/t/p/';
+
+const LIVE_DB_NAME = 'jokstream-live-cache-v1';
+function openLiveDb(){
+  return new Promise((resolve,reject)=>{
+    if(!('indexedDB' in window)){reject(new Error('IndexedDB unavailable'));return;}
+    const request=indexedDB.open(LIVE_DB_NAME,1);
+    request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('records'))db.createObjectStore('records',{keyPath:'id'});};
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error);
+  });
+}
+async function readLiveCache(){
+  try{
+    const db=await openLiveDb();
+    return await new Promise((resolve,reject)=>{
+      const tx=db.transaction('records','readonly'),request=tx.objectStore('records').getAll();
+      request.onsuccess=()=>{
+        const records=request.result||[];
+        resolve({pages:records.filter(x=>x.id.startsWith('page:')),meta:records.find(x=>x.id==='meta')||{}});
+      };
+      request.onerror=()=>reject(request.error);
+      tx.oncomplete=()=>db.close();
+    });
+  }catch{return {pages:[],meta:{}};}
+}
+async function writeLiveRecord(record){
+  const db=await openLiveDb();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('records','readwrite');
+    tx.objectStore('records').put(record);
+    tx.oncomplete=()=>{db.close();resolve(true);};
+    tx.onerror=()=>{db.close();reject(tx.error);};
+  });
+}
+
 const readStore = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } };
 const titleOf = x => x?.title || x?.name || 'Untitled';
 const yearOf = x => String(x?.release_date || x?.first_air_date || x?.year || '').slice(0,4);
@@ -126,71 +161,84 @@ function App() {
     }catch(e){setNotice('Could not load titles. '+e.message);}
     finally{setLoading(false);}
   },[]);
+  const liveLoadRef=useRef(false);
   const loadChannels=useCallback(async()=>{
+    if(liveLoadRef.current)return;
+    liveLoadRef.current=true;
     setLiveLoading(true);setNotice('');setLiveError('');
     const normalize=(rows,categoryMap)=>rows.map(x=>{
       const categoryId=String(x.category_id??x.categoryId??'');
-      return {
-        id:String(x.stream_id??x.id??x.streamId??''),
-        name:x.name||x.title||'Channel',
-        categoryId,
-        categoryName:x.category_name||x.categoryName||categoryMap.get(categoryId)||'Other',
-        logo:x.stream_icon||x.streamIcon||x.logo||''
-      };
+      return {id:String(x.stream_id??x.id??x.streamId??''),name:x.name||x.title||'Channel',categoryId,categoryName:x.category_name||x.categoryName||categoryMap.get(categoryId)||'Other',logo:x.stream_icon||x.streamIcon||x.logo||''};
     }).filter(x=>x.id);
     const sortChannels=rows=>rows.sort((a,b)=>a.categoryName.localeCompare(b.categoryName)||a.name.localeCompare(b.name));
     const fetchPage=async page=>{
-      let data;
-      try{data=await json(API+'/api/catalog?kind=live&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});}
-      catch{data=await json(API+'/api?action=get_live_streams&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});}
-      if(data.ok===false||!Array.isArray(data.items))throw new Error(data.error||'Invalid channel page '+page);
-      return data;
+      let lastError;
+      for(let attempt=0;attempt<3;attempt++){
+        try{
+          let data;
+          try{data=await json(API+'/api/catalog?kind=live&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});}
+          catch{data=await json(API+'/api?action=get_live_streams&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});}
+          if(data.ok===false||!Array.isArray(data.items))throw new Error(data.error||'Invalid channel page '+page);
+          await writeLiveRecord({id:'page:'+page,page,items:data.items,total:Number(data.total||0),savedAt:Date.now()});
+          return data;
+        }catch(e){lastError=e;if(attempt<2)await new Promise(resolve=>setTimeout(resolve,700*(attempt+1)));}
+      }
+      throw lastError||new Error('Page '+page+' failed');
     };
     try{
-      const first=await fetchPage(1);
-      let categories=Array.isArray(first.categories)?first.categories:[];
+      const cached=await readLiveCache();
+      const pageMap=new Map(cached.pages.map(record=>[Number(record.page),record]));
+      let meta=cached.meta||{};
+      if(!pageMap.has(1)){
+        const first=await fetchPage(1);
+        pageMap.set(1,{page:1,items:first.items,total:first.total});
+        meta={...meta,total:Number(first.total||first.items.length),categories:first.categories||[],updatedAt:Date.now()};
+        await writeLiveRecord({id:'meta',...meta});
+      }
+      const firstRecord=pageMap.get(1);
+      const total=Number(meta.total||firstRecord.total||firstRecord.items.length);
+      const totalPages=Math.max(1,Math.ceil(total/100));
+      let categories=Array.isArray(meta.categories)?meta.categories:[];
       if(!categories.length){
-        try{const c=await json(API+'/api?action=get_live_categories&page=1&limit=500',{signal:AbortSignal.timeout(15000)});categories=c.items||[];}catch{}
+        try{const c=await json(API+'/api?action=get_live_categories&page=1&limit=500',{signal:AbortSignal.timeout(15000)});categories=c.items||[];meta={...meta,categories};await writeLiveRecord({id:'meta',...meta});}catch{}
       }
       const categoryMap=new Map(categories.map(c=>[String(c.category_id??c.categoryId??''),c.category_name||c.name||'Other']));
-      const initial=sortChannels(normalize(first.items,categoryMap));
-      if(!initial.length)throw new Error('The IPTV gateway returned zero live channels.');
-      setChannels(initial);
-      setVisibleChannelLimit(120);
-      const names=Array.from(new Set(initial.map(x=>x.categoryName).concat(Array.from(categoryMap.values())))).filter(x=>x&&x!=='Other').sort();
-      if(initial.some(x=>x.categoryName==='Other'))names.push('Other');
-      setGroups(['All',...names]);
-      setGroup('All');
-      setActiveChannel(current=>current||initial[0]);
+      const mergeRows=records=>sortChannels(records.flatMap(record=>normalize(record.items||[],categoryMap)));
+      const cachedRows=mergeRows([...pageMap.values()].filter(record=>Number(record.page)<=totalPages));
+      if(cachedRows.length){
+        setChannels(cachedRows);
+        const names=Array.from(new Set(cachedRows.map(x=>x.categoryName).concat(Array.from(categoryMap.values())))).filter(x=>x&&x!=='Other').sort();
+        if(cachedRows.some(x=>x.categoryName==='Other'))names.push('Other');
+        setGroups(['All',...names]);
+      }
       setLiveLoading(false);
-
-      // Continue loading the remaining catalogue in small batches. A failed page
-      // does not discard channels already received and does not stop later pages.
-      const totalPages=Math.ceil(Number(first.total||initial.length)/100);
-      let failedPages=0;
-      for(let p=2;p<=totalPages;p+=4){
-        const pages=Array.from({length:Math.min(4,totalPages-p+1)},(_,i)=>p+i);
-        const results=await Promise.all(pages.map(async page=>{try{return await fetchPage(page);}catch{return null;}}));
-        const additions=results.flatMap(d=>d?.items||[]);
-        failedPages+=results.filter(x=>!x).length;
-        if(additions.length){
-          const normalized=normalize(additions,categoryMap);
+      const missing=[];
+      for(let p=1;p<=totalPages;p++)if(!pageMap.has(p))missing.push(p);
+      const failed=[];
+      for(let offset=0;offset<missing.length;offset+=3){
+        const batch=missing.slice(offset,offset+3);
+        const results=await Promise.all(batch.map(async page=>{try{return {page,data:await fetchPage(page)};}catch{return {page,data:null};}}));
+        const good=results.filter(result=>result.data);
+        results.filter(result=>!result.data).forEach(result=>failed.push(result.page));
+        if(good.length){
+          good.forEach(result=>pageMap.set(result.page,{page:result.page,items:result.data.items,total:result.data.total}));
+          const additions=mergeRows(good.map(result=>pageMap.get(result.page)));
           setChannels(prev=>{
-            const byId=new Map(prev.map(ch=>[ch.id,ch]));
-            normalized.forEach(ch=>byId.set(ch.id,ch));
+            const byId=new Map(prev.map(channel=>[channel.id,channel]));
+            additions.forEach(channel=>byId.set(channel.id,channel));
             return sortChannels(Array.from(byId.values()));
           });
-          const extraNames=Array.from(new Set(normalized.map(x=>x.categoryName))).filter(x=>x&&x!=='Other');
+          const extraNames=Array.from(new Set(additions.map(x=>x.categoryName))).filter(x=>x&&x!=='Other');
           if(extraNames.length)setGroups(prev=>Array.from(new Set([...prev,...extraNames])).sort((a,b)=>a==='All'?-1:b==='All'?1:a.localeCompare(b)));
         }
       }
-      if(failedPages)setLiveError('Some channel pages could not be loaded ('+failedPages+' pages). Loaded channels remain available; use refresh to retry.');
+      if(failed.length)setLiveError('Could not load '+failed.length+' channel pages ('+failed.join(', ')+'). Your loaded channels are saved; retry will request only the missing pages.');
       else setLiveError('');
     }catch(e){
       const message='Live TV service unavailable. '+e.message;
       setLiveError(message);setNotice(message);
-    }finally{setLiveLoading(false);}
-  },[]);;
+    }finally{setLiveLoading(false);liveLoadRef.current=false;}
+  },[]);
   useEffect(()=>{loadHome();},[loadHome]);
   useEffect(()=>{
     if(!selected||selected.media_type!=='tv'){setSeasonDetails([]);return;}
@@ -209,7 +257,7 @@ function App() {
   const openPlayer=(item,s=1,e=1)=>{setSelected(null);setSeason(s);setEpisode(e);setPlayer({...item,season:s,episode:e});};
   const playChannel=ch=>{setActiveChannel(ch);setPlayer(null);};
   useEffect(()=>{
-    if(!activeChannel||!videoRef.current)return;
+    if(section!=='Live TV'||!activeChannel||!videoRef.current)return;
     const video=videoRef.current;
     try{engineRef.current?.destroy();}catch{}
     const url=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.ts';
@@ -221,7 +269,7 @@ function App() {
       video.play().catch(()=>setNotice('Tap the video to start playback.'));
     }
     return()=>{try{engineRef.current?.destroy();engineRef.current=null;}catch{}};
-  },[activeChannel]);
+  },[activeChannel,section]);
   const filteredChannels=useMemo(()=>channels.filter(c=>(group==='All'||c.categoryName===group)&&c.name.toLowerCase().includes(channelQuery.toLowerCase())),[channels,group,channelQuery]);
   const visibleChannels=useMemo(()=>filteredChannels.slice(0,visibleChannelLimit),[filteredChannels,visibleChannelLimit]);
   useEffect(()=>{setVisibleChannelLimit(120);},[group,channelQuery]);
@@ -229,7 +277,7 @@ function App() {
   const availableGenres=[...new Set(items.flatMap(x=>(x.genres||[]).map(g=>g.name).filter(Boolean)))].sort();
   const availableCompanies=[...new Set(items.flatMap(x=>(x.production_companies||[]).map(c=>c.name).filter(Boolean)))].sort();
   const filteredItems=items.filter(x=>(genreFilter==='All'||(x.genres||[]).some(g=>g.name===genreFilter))&&(companyFilter==='All'||(x.production_companies||[]).some(c=>c.name===companyFilter))&&(!search||titleOf(x).toLowerCase().includes(search.toLowerCase())));
-  const go=label=>{setSection(label);setMobileMenu(false);setSearch('');setItems([]);setPage(1);setHasNext(false);setGenreFilter('All');setCompanyFilter('All');setNotice('');setLiveError('');};
+  const go=label=>{if(label!=='Live TV')setActiveChannel(null);setSection(label);setMobileMenu(false);setSearch('');setItems([]);setPage(1);setHasNext(false);setGenreFilter('All');setCompanyFilter('All');setNotice('');setLiveError('');};
   const startFullscreen=()=>{const el=playerWrap.current; if(el?.requestFullscreen)el.requestFullscreen().catch(()=>{});else if(el?.webkitRequestFullscreen)el.webkitRequestFullscreen();};
   const nav=[['Home',House],['Movies',Clapperboard],['Series',Tv],['Live TV',Radio],['My List',Bookmark]];
   const rows=[['Latest Movies',home.movies,'Movies'],['Top Rated Movies',home.topMovies,'Movies'],['Latest Series',home.shows,'Series'],['Top Rated Series',home.topShows,'Series']];
@@ -261,6 +309,7 @@ function App() {
     </main>}
     {selected&&<div className="modal-backdrop" onClick={()=>setSelected(null)}><section className="detail-modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setSelected(null)}><X/></button><div className="detail-art" style={selected.backdrop_path||selected.poster_path?{backgroundImage:'linear-gradient(0deg,#080909 0%,transparent 100%),url('+JSON.stringify(posterOf(selected.backdrop_path||selected.poster_path,'w780'))+')'}:{}}/><div className="detail-body"><span className="eyebrow">{selected.media_type==='tv'?'SERIES':'FEATURED TITLE'}</span><h2>{titleOf(selected)}</h2><div className="detail-meta"><span><Star size={15} fill="currentColor"/> {Number(selected.vote_average||0).toFixed(1)}</span><span><CalendarDays size={15}/> {yearOf(selected)||'—'}</span><span>{selected.vidsrc_quality||'HD'}</span></div><p>{selected.overview||'Available to watch through JOKSTREAM.'}</p><div className="detail-actions"><button className="gold-button" onClick={()=>openPlayer(selected)}><Play size={17} fill="currentColor"/> Watch {selected.media_type==='tv'?'Episode':'Movie'}</button><button className="outline-button" onClick={()=>toggleSaved(selected)}>{saved.some(x=>String(x.id)===String(selected.id))?<Check/>:<Plus/>}{saved.some(x=>String(x.id)===String(selected.id))?'In My List':'My List'}</button></div>
         {selected.media_type==='tv'&&<div className="season-browser"><div className="season-heading"><h3>Seasons & Episodes</h3><select value={detailSeason} onChange={async e=>{const n=Number(e.target.value);setDetailSeason(n);setSeasonLoading(true);try{const d=await json(FLIX+'/api/tv/'+encodeURIComponent(selected.tmdb_id||selected.id)+'/season/'+n,{signal:AbortSignal.timeout(12000)});setSeasonDetails(Array.isArray(d.episodes)?d.episodes:[]);}catch{setSeasonDetails([]);}finally{setSeasonLoading(false);}}}>{(selected.seasons||selected.vidsrc_seasons||[]).filter(x=>Number(x.season_number??x.season??0)>0).map(x=><option key={x.id||x.season_number||x.season} value={Number(x.season_number??x.season)}>{x.name||'Season '+(x.season_number??x.season)}</option>)}</select></div>{seasonLoading?<div className="loading">Loading episodes…</div>:<div className="episode-list">{seasonDetails.map(ep=><button key={ep.id||ep.episode_number} onClick={()=>openPlayer(selected,detailSeason,Number(ep.episode_number))}><span className="episode-number">{ep.episode_number}</span><span><strong>{ep.name||'Episode '+ep.episode_number}</strong><small>{ep.air_date||''}{ep.runtime?' · '+ep.runtime+' min':''}</small></span><Play size={15}/></button>)}</div>}</div>}</div></section></div>}
+    <nav className="bottom-nav" aria-label="Main navigation">{[['Home',House],['Movies',Clapperboard],['Series',Tv],['Live TV',Radio]].map(([n,I])=><button key={n} className={section===n?'active':''} onClick={()=>go(n)} aria-current={section===n?'page':undefined}><I size={19}/><span>{n==='Live TV'?'Live':n}</span></button>)}</nav>
     <footer><span className="brand-mark">J</span><span>JOKSTREAM</span><small>Watch More. Feel More.</small></footer>
   </div>;
 }
