@@ -72,6 +72,9 @@ function App() {
   const [loading,setLoading]=useState(false);
   const [notice,setNotice]=useState('');
   const [selected,setSelected]=useState(null);
+  const [seasonDetails,setSeasonDetails]=useState([]);
+  const [seasonLoading,setSeasonLoading]=useState(false);
+  const [detailSeason,setDetailSeason]=useState(1);
   const [saved,setSaved]=useState(()=>readStore('jokstream_mylist',[]));
   const [player,setPlayer]=useState(null);
   const [season,setSeason]=useState(1);
@@ -150,9 +153,21 @@ function App() {
     finally{setLiveLoading(false);}
   },[]);
   useEffect(()=>{loadHome();},[loadHome]);
+  useEffect(()=>{
+    if(!selected||selected.media_type!=='tv'){setSeasonDetails([]);return;}
+    const available=(selected.seasons||selected.vidsrc_seasons||[]).filter(x=>Number(x.season_number??x.season??0)>0);
+    const first=Number(available[0]?.season_number??available[0]?.season??1);
+    let cancelled=false;
+    setDetailSeason(first);setSeasonLoading(true);
+    json(FLIX+'/api/tv/'+encodeURIComponent(selected.tmdb_id||selected.id)+'/season/'+first,{signal:AbortSignal.timeout(12000)})
+      .then(d=>{if(!cancelled)setSeasonDetails(Array.isArray(d.episodes)?d.episodes:[]);})
+      .catch(()=>{if(!cancelled)setSeasonDetails([]);})
+      .finally(()=>{if(!cancelled)setSeasonLoading(false);});
+    return()=>{cancelled=true;};
+  },[selected]);
   useEffect(()=>{if(section==='Movies')loadBrowse('movie',1);if(section==='Series')loadBrowse('tv',1);if(section==='Live TV'&&!channels.length)loadChannels();},[section]);
   useEffect(()=>()=>{try{engineRef.current?.destroy();}catch{}},[]);
-  const openPlayer=(item,s=1,e=1)=>{setSelected(null);setPlayer({...item,season:s,episode:e});};
+  const openPlayer=(item,s=1,e=1)=>{setSelected(null);setSeason(s);setEpisode(e);setPlayer({...item,season:s,episode:e});};
   const playChannel=ch=>{setActiveChannel(ch);setPlayer(null);};
   useEffect(()=>{
     if(!activeChannel||!videoRef.current)return;
@@ -199,7 +214,8 @@ function App() {
       {search&&section==='Home'&&<section className="search-results"><div className="section-head"><h2>Search results</h2></div>{searchResults.length?<div className="poster-row">{searchResults.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>:<p className="muted">Search within the latest loaded catalogue.</p>}</section>}
       {notice&&<div className="notice"><Info size={17}/>{notice}</div>}
     </main>}
-    {selected&&<div className="modal-backdrop" onClick={()=>setSelected(null)}><section className="detail-modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setSelected(null)}><X/></button><div className="detail-art" style={selected.backdrop_path||selected.poster_path?{backgroundImage:'linear-gradient(0deg,#080909 0%,transparent 100%),url('+JSON.stringify(posterOf(selected.backdrop_path||selected.poster_path,'w780'))+')'}:{}}/><div className="detail-body"><span className="eyebrow">{selected.media_type==='tv'?'SERIES':'FEATURED TITLE'}</span><h2>{titleOf(selected)}</h2><div className="detail-meta"><span><Star size={15} fill="currentColor"/> {Number(selected.vote_average||0).toFixed(1)}</span><span><CalendarDays size={15}/> {yearOf(selected)||'—'}</span><span>{selected.vidsrc_quality||'HD'}</span></div><p>{selected.overview||'Available to watch through JOKSTREAM.'}</p><div className="detail-actions"><button className="gold-button" onClick={()=>openPlayer(selected)}><Play size={17} fill="currentColor"/> Watch {selected.media_type==='tv'?'Episode':'Movie'}</button><button className="outline-button" onClick={()=>toggleSaved(selected)}>{saved.some(x=>String(x.id)===String(selected.id))?<Check/>:<Plus/>}{saved.some(x=>String(x.id)===String(selected.id))?'In My List':'My List'}</button></div></div></section></div>}
+    {selected&&<div className="modal-backdrop" onClick={()=>setSelected(null)}><section className="detail-modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setSelected(null)}><X/></button><div className="detail-art" style={selected.backdrop_path||selected.poster_path?{backgroundImage:'linear-gradient(0deg,#080909 0%,transparent 100%),url('+JSON.stringify(posterOf(selected.backdrop_path||selected.poster_path,'w780'))+')'}:{}}/><div className="detail-body"><span className="eyebrow">{selected.media_type==='tv'?'SERIES':'FEATURED TITLE'}</span><h2>{titleOf(selected)}</h2><div className="detail-meta"><span><Star size={15} fill="currentColor"/> {Number(selected.vote_average||0).toFixed(1)}</span><span><CalendarDays size={15}/> {yearOf(selected)||'—'}</span><span>{selected.vidsrc_quality||'HD'}</span></div><p>{selected.overview||'Available to watch through JOKSTREAM.'}</p><div className="detail-actions"><button className="gold-button" onClick={()=>openPlayer(selected)}><Play size={17} fill="currentColor"/> Watch {selected.media_type==='tv'?'Episode':'Movie'}</button><button className="outline-button" onClick={()=>toggleSaved(selected)}>{saved.some(x=>String(x.id)===String(selected.id))?<Check/>:<Plus/>}{saved.some(x=>String(x.id)===String(selected.id))?'In My List':'My List'}</button></div>
+        {selected.media_type==='tv'&&<div className="season-browser"><div className="season-heading"><h3>Seasons & Episodes</h3><select value={detailSeason} onChange={async e=>{const n=Number(e.target.value);setDetailSeason(n);setSeasonLoading(true);try{const d=await json(FLIX+'/api/tv/'+encodeURIComponent(selected.tmdb_id||selected.id)+'/season/'+n,{signal:AbortSignal.timeout(12000)});setSeasonDetails(Array.isArray(d.episodes)?d.episodes:[]);}catch{setSeasonDetails([]);}finally{setSeasonLoading(false);}}}>{(selected.seasons||selected.vidsrc_seasons||[]).filter(x=>Number(x.season_number??x.season??0)>0).map(x=><option key={x.id||x.season_number||x.season} value={Number(x.season_number??x.season)}>{x.name||'Season '+(x.season_number??x.season)}</option>)}</select></div>{seasonLoading?<div className="loading">Loading episodes…</div>:<div className="episode-list">{seasonDetails.map(ep=><button key={ep.id||ep.episode_number} onClick={()=>openPlayer(selected,detailSeason,Number(ep.episode_number))}><span className="episode-number">{ep.episode_number}</span><span><strong>{ep.name||'Episode '+ep.episode_number}</strong><small>{ep.air_date||''}{ep.runtime?' · '+ep.runtime+' min':''}</small></span><Play size={15}/></button>)}</div>}</div>}</div></section></div>}
     <footer><span className="brand-mark">J</span><span>JOKSTREAM</span><small>Watch More. Feel More.</small></footer>
   </div>;
 }
