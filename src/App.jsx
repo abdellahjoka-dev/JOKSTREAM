@@ -157,7 +157,8 @@ function App() {
   useEffect(()=>{
     if(!activeChannel||!videoRef.current)return;
     const video=videoRef.current;
-    let disposed=false,retryTimer=null,retries=0,hls=null,p2pEnabled=false,peerCountNow=0;
+    let disposed=false,retryTimer=null,retries=0,hls=null,p2pEnabled=false;
+    const peerIds=new Set();
     const connection=navigator.connection||navigator.mozConnection||navigator.webkitConnection;
     const effectiveType=String(connection?.effectiveType||'').toLowerCase();
     const downlink=Number(connection?.downlink||0);
@@ -236,20 +237,23 @@ function App() {
             onHlsJsCreated(instance){
               const engine=instance.p2pEngine;
               if(!engine?.addEventListener)return;
-              engine.addEventListener('onPeerConnect',()=>{
+              engine.addEventListener('onPeerConnect',(peer)=>{
                 if(disposed)return;
-                peerCountNow=Math.min(4,peerCountNow+1);
-                setPeerCount(peerCountNow);
+                if(peer?.peerId)peerIds.add(peer.peerId);
+                setPeerCount(peerIds.size);
                 setLiveStatus('P2P assisting playback');
               });
-              engine.addEventListener('onPeerClose',()=>{
+              engine.addEventListener('onPeerClose',(peer)=>{
                 if(disposed)return;
-                peerCountNow=Math.max(0,peerCountNow-1);
-                setPeerCount(peerCountNow);
-                if(!peerCountNow)setLiveStatus('HLS playing · waiting for peers');
+                if(peer?.peerId)peerIds.delete(peer.peerId);
+                setPeerCount(peerIds.size);
+                if(!peerIds.size)setLiveStatus('HLS playing · waiting for peers');
+              });
+              engine.addEventListener('onChunkDownloaded',(_bytes,source)=>{
+                if(!disposed&&String(source).toLowerCase().includes('p2p'))setLiveStatus('Receiving segments from peers');
               });
               engine.addEventListener('onTrackerError',()=>{
-                if(!disposed&&!peerCountNow)setLiveStatus('HLS playing · peer network unavailable');
+                if(!disposed&&!peerIds.size)setLiveStatus('HLS playing · peer network unavailable');
               });
             }
           };
@@ -291,7 +295,7 @@ function App() {
         hls.loadSource(hlsUrl);
       }catch{startMpegTs();}
     };
-    const onPlaying=()=>{if(!disposed&&!peerCountNow)setLiveStatus(p2pEnabled?'Playing · peer network ready':'Playing smoothly');};
+    const onPlaying=()=>{if(!disposed&&!peerIds.size)setLiveStatus(p2pEnabled?'Playing · peer network ready':'Playing smoothly');};
     const onWaiting=()=>setLiveStatus('Buffering · adapting stream');
     const onStalled=()=>setLiveStatus('Network stalled · recovering');
     video.addEventListener('playing',onPlaying);
