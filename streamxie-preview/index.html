@@ -80,6 +80,15 @@
  .more{font-size:11px;padding:10px 13px}
 }
 
+
+/* Reserved mount point for the future independent cloud live chat */
+.live-chat-slot{width:100%;padding:15px 17px;border:1px solid #ffffff18;border-radius:12px;background:linear-gradient(145deg,#14161a,#0d0f12);box-shadow:0 8px 22px #0004}
+.live-chat-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:11px;border-bottom:1px solid #ffffff14}
+.live-chat-kicker{display:block;color:#ffd21f;font-size:8px;font-weight:900;letter-spacing:2px;margin-bottom:4px}
+.live-chat-heading h2{margin:0;color:#f5f2e7;font-size:13px;letter-spacing:1px}
+.live-chat-status{padding:6px 9px;border:1px solid #ffd21f44;border-radius:20px;color:#ffe27a;background:#ffd21f0c;font-size:8px;font-weight:850;letter-spacing:.8px;white-space:nowrap}
+.live-chat-mount{min-height:62px;display:grid;place-items:center;padding:15px 8px 3px;color:#85878b;font-size:10px;text-align:center;line-height:1.6}
+@media(max-width:600px){.live-chat-slot{padding:12px}.live-chat-mount{min-height:56px;font-size:9px}}
 </style><!-- live-browser-polish-v2 -->
 </head>
 <body>
@@ -99,6 +108,10 @@
   <div class="live-now"><div><strong id="live-current-name">Select a channel</strong><br><small id="live-current-group">Choose from the channel list</small></div><badge class="tag">LIVE</badge></div>
   <div class="live-player-actions"><button onclick="switchChannel(-1)">‹ Previous</button><button onclick="switchChannel(1)">Next ›</button><button onclick="toggleLiveFullscreen()">⛶ Fullscreen</button></div>
  </div>
+ <section class="live-chat-slot" id="live-chat-slot" aria-label="Reserved live chat area">
+  <div class="live-chat-heading"><div><span class="live-chat-kicker">COMMUNITY</span><h2>LIVE CHAT</h2></div><span class="live-chat-status">COMING SOON</span></div>
+  <div class="live-chat-mount" id="live-chat-mount">Live chat will appear here. This space is reserved for the upcoming cloud chat integration.</div>
+ </section>
  <div class="live-browser">
   
   <div class="playlist-pane"><div class="section-head" style="margin:0 0 9px"><h2>PLAYLISTS</h2></div><div id="playlist-groups" class="playlist-list"></div></div>
