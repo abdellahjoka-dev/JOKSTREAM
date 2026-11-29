@@ -79,9 +79,10 @@ function App() {
   const [channelTotal,setChannelTotal]=useState(0);
   const [visibleChannelCount,setVisibleChannelCount]=useState(120);
   const channelLoadRef=useRef(false);
-  const nextCatalogPageRef=useRef(1);
-  const catalogTotalPagesRef=useRef(0);
-  const catalogTotalCountRef=useRef(0);
+  const channelRequestRef=useRef(0);
+  const [channelPage,setChannelPage]=useState(1);
+  const [channelHasMore,setChannelHasMore]=useState(false);
+  const [channelMode,setChannelMode]=useState('all');
   const [group,setGroup]=useState('All');
   const [channelQuery,setChannelQuery]=useState('');
   const [activeChannel,setActiveChannel]=useState(null);
@@ -118,61 +119,50 @@ function App() {
     }catch(e){setNotice('Could not load titles. '+e.message);}
     finally{setLoading(false);}
   },[]);
-  const loadChannels=useCallback(async()=>{
-    if(channelLoadRef.current)return;
-    if(catalogTotalPagesRef.current&&nextCatalogPageRef.current>catalogTotalPagesRef.current){
-      setNotice('All '+channelTotal.toLocaleString()+' live channels are already loaded.');
-      return;
-    }
+  const loadChannels=useCallback(async(options={})=>{
+    const page=Number(options.page||1);
+    const append=!!options.append;
+    const categoryId=options.categoryId??group;
+    const query=String(options.query??channelQuery).trim();
+    const requestId=++channelRequestRef.current;
     channelLoadRef.current=true;
-    setLiveLoading(true);setNotice('');
-    const normalize=(rows)=>rows.map(x=>({id:String(x.stream_id??x.id??x.streamId??''),name:x.name||x.title||'Channel',categoryName:x.category_name||x.categoryName||'Other',logo:''})).filter(x=>x.id);
-    const append=(incoming)=>{
-      const batch=normalize(incoming);
-      setChannels(old=>{const seen=new Set(old.map(x=>x.id));return [...old,...batch.filter(x=>!seen.has(x.id)&&seen.add(x.id))];});
-      setGroups(old=>['All',...Array.from(new Set([...old.filter(x=>x!=='All'),...batch.map(x=>x.categoryName)])).sort((x,y)=>x.localeCompare(y))]);
-    };
-    const fetchPage=async(page)=>{
-      let lastError;
-      for(let attempt=0;attempt<5;attempt++){
-        try{
-          const data=await json(API+'/api/catalog?kind=live&page='+page+'&limit=100',{signal:AbortSignal.timeout(45000),cache:'no-store'});
-          if(!data||data.ok!==true||!Array.isArray(data.items))throw new Error('Invalid catalog response');
-          return data;
-        }catch(error){
-          lastError=error;
-          if(attempt<4)await new Promise(resolve=>setTimeout(resolve,[800,1600,3200,6000][attempt]));
-        }
-      }
-      throw new Error('Page '+page+' failed after 5 attempts: '+(lastError?.message||'network error'));
-    };
+    setLiveLoading(true);
+    if(!append)setNotice('');
+    const params=new URLSearchParams({kind:'live',page:String(page),limit:'100'});
+    if(query)params.set('q',query);
+    else if(categoryId&&categoryId!=='All')params.set('category_id',String(categoryId));
     try{
-      if(!catalogTotalPagesRef.current){
-        const first=await fetchPage(1);
-        append(first.items);
-        const total=Number(first.total||first.items.length||0);
-        setChannelTotal(total);
-        catalogTotalCountRef.current=total;
-        catalogTotalPagesRef.current=Math.ceil(total/100);
-        nextCatalogPageRef.current=2;
+      const data=await json(API+'/api/catalog?'+params.toString(),{signal:AbortSignal.timeout(45000),cache:'no-store'});
+      if(requestId!==channelRequestRef.current)return;
+      if(!data||data.ok!==true||!Array.isArray(data.items))throw new Error(data?.error||'Invalid catalog response');
+      const rows=data.items.map(x=>({id:String(x.stream_id??x.id??x.streamId??''),name:x.name||x.title||'Channel',categoryName:x.category_name||x.categoryName||'Other',logo:''})).filter(x=>x.id);
+      setChannels(old=>{
+        if(!append)return rows;
+        const seen=new Set(old.map(x=>x.id));
+        return [...old,...rows.filter(x=>!seen.has(x.id)&&seen.add(x.id))];
+      });
+      if(Array.isArray(data.categories)){
+        setGroups(data.categories.map(x=>({id:String(x.category_id??x.categoryId??''),name:String(x.category_name||x.name||'Other')})).filter(x=>x.id));
       }
-      while(nextCatalogPageRef.current<=catalogTotalPagesRef.current){
-        const page=nextCatalogPageRef.current;
-        const data=await fetchPage(page);
-        append(data.items);
-        nextCatalogPageRef.current=page+1;
-        if(page%5===0)await new Promise(resolve=>setTimeout(resolve,150));
-      }
-      setNotice('All '+catalogTotalCountRef.current.toLocaleString()+' live channels loaded successfully.');
+      setChannelTotal(Number(data.total||0));
+      setChannelPage(page);
+      setChannelHasMore(Boolean(data.has_more));
+      if(!append&&data.total===0)setNotice(query?'No matching channel found.':'No channels found in this category.');
+      else if(query)setNotice(data.total+' matching channels found.');
+      else if(categoryId!=='All')setNotice(data.total+' channels in this folder.');
+      else setNotice('Live catalog ready · '+Number(data.total||0).toLocaleString()+' channels available.');
     }catch(error){
-      setNotice('Loaded channels are saved. Loading paused at page '+nextCatalogPageRef.current+'; tap refresh to continue from this page. '+(error?.message||''));
+      if(requestId===channelRequestRef.current)setNotice('Could not load channels. '+(error?.message||'Please retry.'));
     }finally{
-      setLiveLoading(false);
-      channelLoadRef.current=false;
+      if(requestId===channelRequestRef.current){
+        setLiveLoading(false);
+        channelLoadRef.current=false;
+      }
     }
-  },[channelTotal]);
+  },[group,channelQuery]);
   useEffect(()=>{loadHome();},[loadHome]);
-  useEffect(()=>{if(section==='Movies')loadBrowse('movie',1);if(section==='Series')loadBrowse('tv',1);if(section==='Live TV'&&!channels.length)loadChannels();},[section]);
+  useEffect(()=>{if(section==='Movies')loadBrowse('movie',1);if(section==='Series')loadBrowse('tv',1);if(section==='Live TV'&&!channels.length)loadChannels({page:1,append:false,categoryId:'All',query:''});},[section]);
+  useEffect(()=>{if(section!=='Live TV')return;const timer=setTimeout(()=>loadChannels({page:1,append:false,categoryId:group,query:channelQuery}),300);return()=>clearTimeout(timer);},[group,channelQuery,section]);
   useEffect(()=>()=>{try{engineRef.current?.destroy();}catch{}},[]);
   const openPlayer=(item,s=1,e=1)=>{setSelected(null);setPlayer({...item,season:s,episode:e});};
   const playChannel=ch=>{setActiveChannel(ch);setPlayer(null);};
@@ -190,9 +180,7 @@ function App() {
     }
     return()=>{try{engineRef.current?.destroy();engineRef.current=null;}catch{}};
   },[activeChannel]);
-  const filteredChannels=useMemo(()=>{const q=channelQuery.trim().toLocaleLowerCase();return channels.filter(c=>q?(c.name+' '+c.categoryName).toLocaleLowerCase().includes(q):(group==='All'||c.categoryName===group));},[channels,group,channelQuery]);
-  useEffect(()=>{setVisibleChannelCount(120);},[group,channelQuery]);
-  const handleChannelScroll=e=>{const el=e.currentTarget;if(el.scrollTop+el.clientHeight>=el.scrollHeight-80)setVisibleChannelCount(n=>Math.min(n+100,filteredChannels.length));};
+  const filteredChannels=channels;
   const filteredSaved=saved.filter(x=>titleOf(x).toLowerCase().includes(search.toLowerCase()));
   const go=label=>{setSection(label);setMobileMenu(false);setSearch('');setItems([]);setPage(1);setNotice('');};
   const startFullscreen=()=>{const el=playerWrap.current; if(el?.requestFullscreen)el.requestFullscreen().catch(()=>{});else if(el?.webkitRequestFullscreen)el.webkitRequestFullscreen();};
@@ -213,7 +201,7 @@ function App() {
         <section className="spotlight-strip"><div><span className="eyebrow">JOKSTREAM SPOTLIGHT</span><h2>Live moments. One destination.</h2><p>Jump into the live channel lineup.</p></div><button className="gold-button" onClick={()=>go('Live TV')}><Radio size={17}/> Open Live TV</button></section>
       </>}
       {(section==='Movies'||section==='Series')&&<><div className="page-title"><span className="eyebrow">BROWSE COLLECTION</span><h1>{section}</h1><p>Only titles confirmed in the connected video catalogue are shown.</p></div><div className="poster-grid">{items.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>{loading&&<div className="loading"><LoaderCircle className="spin"/> Loading catalogue…</div>}<div className="load-more"><button className="outline-button" disabled={loading} onClick={()=>loadBrowse(section==='Movies'?'movie':'tv',page+1,true)}>Load More <ChevronRight size={17}/></button></div></>}
-      {section==='Live TV'&&<><div className="page-title"><span className="eyebrow">LIVE BROADCAST</span><h1>Live TV</h1><p>Browse your channel lineup and switch channels without leaving the player.</p></div><div className="live-layout"><section className="live-player"><div className="live-screen">{activeChannel?<video ref={videoRef} controls playsInline autoPlay/>:<div className="live-placeholder"><Radio size={42}/><h3>Select a channel</h3><p>Your live stream will appear here.</p></div>}</div><div className="live-now"><div><span className="live-dot"/> {activeChannel?'LIVE NOW':'READY'}</div><h2>{activeChannel?.name||'JOKSTREAM Live'}</h2></div></section><aside className="channel-panel"><div className="channel-panel-head"><h3>Channels <span>{channels.length.toLocaleString()}{channelTotal?'/'+channelTotal.toLocaleString():''}</span></h3><button className="icon-button" onClick={loadChannels} disabled={liveLoading}><RefreshCw size={17}/></button></div><label className="channel-search"><Search size={16}/><input value={channelQuery} onChange={e=>setChannelQuery(e.target.value)} placeholder="Find a channel or category"/></label><div className="channel-progress">{liveLoading?'Loading all channels automatically · '+channels.length.toLocaleString()+(channelTotal?' / '+channelTotal.toLocaleString():''):(channelTotal&&channels.length>=channelTotal?'All '+channels.length.toLocaleString()+' channels loaded':channelTotal?channels.length.toLocaleString()+' / '+channelTotal.toLocaleString()+' channels loaded':'Ready to load channels')}</div><div className="group-tabs">{groups.map(g=><button key={g} className={group===g?'chosen':''} onClick={()=>setGroup(g)}>{g}</button>)}</div><div className="channel-list" onScroll={handleChannelScroll}>{filteredChannels.slice(0,visibleChannelCount).map(ch=><button key={ch.id} className={activeChannel?.id===ch.id?'selected-channel':''} onClick={()=>playChannel(ch)}><span className="channel-logo">{ch.logo?<img src={ch.logo} loading="lazy"/>:<Radio size={18}/>}</span><span>{ch.name}<small>{ch.categoryName}</small></span><Play size={15}/></button>)}{!filteredChannels.length&&!liveLoading&&<p className="channel-empty">No matching channel found.</p>}</div>{visibleChannelCount<filteredChannels.length&&<button className="channel-more" onClick={()=>setVisibleChannelCount(n=>Math.min(n+100,filteredChannels.length))}>Show more channels ({(filteredChannels.length-visibleChannelCount).toLocaleString()} remaining)</button>}</aside></div>{liveLoading&&<div className="loading"><LoaderCircle className="spin"/> Loading channels…</div>}</>}
+      {section==='Live TV'&&<><div className="page-title"><span className="eyebrow">LIVE BROADCAST</span><h1>Live TV</h1><p>Browse your channel lineup and switch channels without leaving the player.</p></div><div className="live-layout"><section className="live-player"><div className="live-screen">{activeChannel?<video ref={videoRef} controls playsInline autoPlay/>:<div className="live-placeholder"><Radio size={42}/><h3>Select a channel</h3><p>Your live stream will appear here.</p></div>}</div><div className="live-now"><div><span className="live-dot"/> {activeChannel?'LIVE NOW':'READY'}</div><h2>{activeChannel?.name||'JOKSTREAM Live'}</h2></div></section><aside className="channel-panel"><div className="channel-panel-head"><h3>Channels <span>{channels.length.toLocaleString()}{channelTotal?'/'+channelTotal.toLocaleString():''}</span></h3><button className="icon-button" onClick={loadChannels} disabled={liveLoading}><RefreshCw size={17}/></button></div><label className="channel-search"><Search size={16}/><input value={channelQuery} onChange={e=>setChannelQuery(e.target.value)} placeholder="Find a channel or category"/></label><div className="channel-progress">{liveLoading?'Finding channels…':(channelTotal.toLocaleString()+' results · '+channels.length+' shown')}</div><div className="group-tabs"><button className={channelMode==='all'?'chosen':''} onClick={()=>{setChannelMode('all');setGroup('All');}}>All</button><button className={channelMode==='countries'?'chosen':''} onClick={()=>{setChannelMode('countries');setGroup('All');}}>Countries</button><button className={channelMode==='sports'?'chosen':''} onClick={()=>{setChannelMode('sports');setGroup('All');}}>Sports</button><button className={channelMode==='categories'?'chosen':''} onClick={()=>{setChannelMode('categories');setGroup('All');}}>Categories</button></div><div className="group-tabs">{groups.filter(g=>channelMode==='all'||(channelMode==='sports'?/sport|bein|espn|dazn|sky|football|soccer|league|arena|eurosport/i.test(g.name):channelMode==='countries'?/usa|united states|uk|united kingdom|britain|france|spain|españa|italy|italia|germany|deutschland|morocco|maroc|الجزائر|المغرب|مصر|السعودية|العراق|تونس|قطر|الكويت|لبنان|الأردن|تركيا|turkey|portugal|brazil|canada|australia|netherlands|belgium|switzerland|sweden|norway|denmark|poland|russia|india|pakistan|japan|korea/i.test(g.name):true)).map(g=><button key={g.id} className={group===g.id?'chosen':''} onClick={()=>setGroup(g.id)}>{g.name}</button>)}</div><div className="channel-list">{filteredChannels.map(ch=><button key={ch.id} className={activeChannel?.id===ch.id?'selected-channel':''} onClick={()=>playChannel(ch)}><span className="channel-logo">{ch.logo?<img src={ch.logo} loading="lazy"/>:<Radio size={18}/>}</span><span>{ch.name}<small>{ch.categoryName}</small></span><Play size={15}/></button>)}{!filteredChannels.length&&!liveLoading&&<p className="channel-empty">No matching channel found.</p>}</div>{channelHasMore&&<button className="channel-more" disabled={liveLoading} onClick={()=>loadChannels({page:channelPage+1,append:true})}>Load more channels</button>}</aside></div>{liveLoading&&<div className="loading"><LoaderCircle className="spin"/> Loading channels…</div>}</>}
       {section==='My List'&&<><div className="page-title"><span className="eyebrow">YOUR COLLECTION</span><h1>My List</h1><p>Titles you have saved for later.</p></div>{filteredSaved.length?<div className="poster-grid">{filteredSaved.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>:<div className="empty-state"><Bookmark size={35}/><h3>Your list is waiting</h3><p>Save a movie or series to find it here.</p></div>}</>}
       {search&&section==='Home'&&<section className="search-results"><div className="section-head"><h2>Search results</h2></div>{searchResults.length?<div className="poster-row">{searchResults.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>:<p className="muted">Search within the latest loaded catalogue.</p>}</section>}
       {notice&&<div className="notice"><Info size={17}/>{notice}</div>}
