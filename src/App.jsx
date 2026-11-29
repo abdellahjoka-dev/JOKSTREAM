@@ -81,6 +81,7 @@ function App() {
   const channelLoadRef=useRef(false);
   const nextCatalogPageRef=useRef(1);
   const catalogTotalPagesRef=useRef(0);
+  const catalogTotalCountRef=useRef(0);
   const [group,setGroup]=useState('All');
   const [channelQuery,setChannelQuery]=useState('');
   const [activeChannel,setActiveChannel]=useState(null);
@@ -151,6 +152,7 @@ function App() {
         append(first.items);
         const total=Number(first.total||first.items.length||0);
         setChannelTotal(total);
+        catalogTotalCountRef.current=total;
         catalogTotalPagesRef.current=Math.ceil(total/100);
         nextCatalogPageRef.current=2;
       }
@@ -161,7 +163,7 @@ function App() {
         nextCatalogPageRef.current=page+1;
         if(page%5===0)await new Promise(resolve=>setTimeout(resolve,150));
       }
-      setNotice('All '+(channelTotal||0).toLocaleString()+' live channels loaded successfully.');
+      setNotice('All '+catalogTotalCountRef.current.toLocaleString()+' live channels loaded successfully.');
     }catch(error){
       setNotice('Loaded channels are saved. Loading paused at page '+nextCatalogPageRef.current+'; tap refresh to continue from this page. '+(error?.message||''));
     }finally{
