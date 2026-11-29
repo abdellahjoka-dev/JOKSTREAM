@@ -4,6 +4,7 @@ import {
   Star, X, Plus, Check, Flame, Crown, Menu, LoaderCircle, ArrowLeft,
   Maximize2, RefreshCw, CalendarDays, Info, ListVideo
 } from 'lucide-react';
+import mpegts from 'mpegts.js';
 
 const API = 'https://jokstream-api.abdonarjah.workers.dev';
 const FLIX = 'https://jokflix.abdonarjah.workers.dev';
@@ -124,6 +125,7 @@ function App() {
   const [channelQuery,setChannelQuery]=useState('');
   const [activeChannel,setActiveChannel]=useState(null);
   const [liveLoading,setLiveLoading]=useState(false);
+  const [livePlaybackMessage,setLivePlaybackMessage]=useState('');
   const [visibleChannelLimit,setVisibleChannelLimit]=useState(120);
   const videoRef=useRef(null);
   const engineRef=useRef(null);
@@ -254,20 +256,41 @@ function App() {
   useEffect(()=>{if(section==='Movies')loadBrowse('movie',1);if(section==='Series')loadBrowse('tv',1);if(section==='Live TV'&&!channels.length)loadChannels();},[section]);
   useEffect(()=>()=>{try{engineRef.current?.destroy();}catch{}},[]);
   const openPlayer=(item,s=1,e=1)=>{setSelected(null);setSeason(s);setEpisode(e);setPlayer({...item,season:s,episode:e});};
-  const playChannel=ch=>{setActiveChannel(ch);setPlayer(null);};
+  const playChannel=ch=>{setLivePlaybackMessage('Connecting to '+ch.name+'…');setActiveChannel(ch);setPlayer(null);};
   useEffect(()=>{
     if(section!=='Live TV'||!activeChannel||!videoRef.current)return;
     const video=videoRef.current;
-    try{engineRef.current?.destroy();}catch{}
+    let disposed=false;
+    const setPlaybackMessage=message=>{if(!disposed)setLivePlaybackMessage(message);};
     const url=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.ts';
-    if(window.mpegts&&window.mpegts.isSupported()){
-      const engine=window.mpegts.createPlayer({type:'mpegts',isLive:true,url},{enableWorker:true,enableStashBuffer:true,stashInitialSize:128});
-      engineRef.current=engine;engine.attachMediaElement(video);engine.load();engine.play().catch(()=>setNotice('Tap the video to start playback.'));
+    const onPlaying=()=>setPlaybackMessage('');
+    const onWaiting=()=>setPlaybackMessage('Buffering live stream…');
+    const onVideoError=()=>setPlaybackMessage('Video error '+(video.error?.code||'unknown')+'. Check the stream response and try again.');
+    video.addEventListener('playing',onPlaying);
+    video.addEventListener('waiting',onWaiting);
+    video.addEventListener('error',onVideoError);
+    try{engineRef.current?.destroy();}catch{}
+    if(mpegts.isSupported()){
+      const engine=mpegts.createPlayer({type:'mpegts',isLive:true,url},{enableWorker:true,enableStashBuffer:true,stashInitialSize:384});
+      engineRef.current=engine;
+      engine.on(mpegts.Events.ERROR,(type,detail)=>setPlaybackMessage('Stream error: '+String(detail||type||'unknown')));
+      engine.attachMediaElement(video);
+      engine.load();
+      engine.play().catch(()=>setPlaybackMessage('Tap Play in the video controls to start playback.'));
     }else{
-      video.src=API+'/stream/live/'+encodeURIComponent(activeChannel.id)+'.ts';
-      video.play().catch(()=>setNotice('Tap the video to start playback.'));
+      video.src=url;
+      video.play().catch(()=>setPlaybackMessage('This browser cannot play MPEG-TS natively and the playback engine is unavailable.'));
     }
-    return()=>{try{engineRef.current?.destroy();engineRef.current=null;}catch{}};
+    return()=>{
+      disposed=true;
+      video.removeEventListener('playing',onPlaying);
+      video.removeEventListener('waiting',onWaiting);
+      video.removeEventListener('error',onVideoError);
+      try{engineRef.current?.pause();engineRef.current?.unload();engineRef.current?.detachMediaElement();engineRef.current?.destroy();}catch{}
+      engineRef.current=null;
+      video.removeAttribute('src');
+      video.load();
+    };
   },[activeChannel,section]);
   const filteredChannels=useMemo(()=>channels.filter(c=>(group==='All'||c.categoryName===group)&&c.name.toLowerCase().includes(channelQuery.toLowerCase())),[channels,group,channelQuery]);
   const visibleChannels=useMemo(()=>filteredChannels.slice(0,visibleChannelLimit),[filteredChannels,visibleChannelLimit]);
@@ -301,7 +324,21 @@ function App() {
         <section className="spotlight-strip"><div><span className="eyebrow">JOKSTREAM SPOTLIGHT</span><h2>Live moments. One destination.</h2><p>Jump into the live channel lineup.</p></div><button className="gold-button" onClick={()=>go('Live TV')}><Radio size={17}/> Open Live TV</button></section>
       </>}
       {(section==='Movies'||section==='Series')&&<><div className="page-title"><span className="eyebrow">BROWSE COLLECTION</span><h1>{section}</h1><p>Only titles confirmed in the connected video catalogue are shown.</p></div><div className="catalog-filters"><label>Genre <select value={genreFilter} onChange={e=>setGenreFilter(e.target.value)}><option>All</option>{availableGenres.map(g=><option key={g}>{g}</option>)}</select></label><label>Production company <select value={companyFilter} onChange={e=>setCompanyFilter(e.target.value)}><option>All</option>{availableCompanies.map(c=><option key={c}>{c}</option>)}</select></label><span>Newest first</span></div><div className="poster-grid">{filteredItems.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>{loading&&<div className="loading"><LoaderCircle className="spin"/> Loading catalogue…</div>}<div className="catalog-pagination"><button className="outline-button" disabled={loading||page<=1} onClick={()=>loadBrowse(section==='Movies'?'movie':'tv',page-1,false)}>Back</button><span>Page {page}</span><button className="outline-button" disabled={loading||!hasNext} onClick={()=>loadBrowse(section==='Movies'?'movie':'tv',page+1,false)}>Next</button></div></>}
-      {section==='Live TV'&&<><div className="page-title"><span className="eyebrow">LIVE BROADCAST</span><h1>Live TV</h1><p>Browse your channel lineup and switch channels without leaving the player.</p></div><div className="live-player live-player-wide"><div className="live-screen">{activeChannel?<video ref={videoRef} controls playsInline autoPlay/>:<div className="live-placeholder"><Radio size={42}/><h3>Select a channel</h3><p>Your live stream will appear here.</p></div>}</div><div className="live-now"><div><span className="live-dot"/> {activeChannel?'LIVE NOW':'READY'}</div><h2>{activeChannel?.name||'JOKSTREAM Live'}</h2></div></div><div className="live-browser"><aside className="playlist-panel"><div className="channel-panel-head"><h3>PLAYLIST <span>{groups.length}</span></h3><button className="icon-button" onClick={loadChannels} disabled={liveLoading}><RefreshCw size={17}/></button></div><div className="playlist-list">{groups.map(g=><button key={g} className={group===g?'selected-group':''} onClick={()=>setGroup(g)}><span>{g==='All'?'All Channels':g}</span><small>{g==='All'?channels.length:channels.filter(c=>c.categoryName===g).length}</small></button>)}</div></aside><aside className="channel-panel channel-panel-browser"><div className="channel-panel-head"><h3>ALL CHANNEL <span>{filteredChannels.length}</span></h3></div><div className="channel-search-wrap"><label className="channel-search"><Search size={16}/><input value={channelQuery} onChange={e=>setChannelQuery(e.target.value)} placeholder="Search channels in this list"/></label><span className="channel-search-hint">FILTER CHANNELS</span></div><div className="channel-list">{visibleChannels.map(ch=><button key={ch.id} className={activeChannel?.id===ch.id?'selected-channel':''} onClick={()=>playChannel(ch)}><span className="channel-logo">{ch.logo?<img src={ch.logo} loading="lazy"/>:<Radio size={18}/>}</span><span>{ch.name}<small>{ch.categoryName}</small></span><Play size={15}/></button>)}{filteredChannels.length>visibleChannelLimit&&<button className="outline-button channel-more" onClick={()=>setVisibleChannelLimit(n=>n+120)}>Show more channels ({filteredChannels.length-visibleChannelLimit} remaining)</button>}</div></aside></div>{liveLoading&&<div className="loading"><LoaderCircle className="spin"/> Loading channels…</div>}{liveError&&<div className="notice live-notice"><Info size={17}/><span>{liveError}</span><button className="outline-button" onClick={loadChannels}>Retry</button></div>}</>}
+      {section==='Live TV'&&<>
+        <div className="live-player live-player-wide">
+          <div className="live-screen">{activeChannel?<video ref={videoRef} controls playsInline/>:<div className="live-placeholder"><Radio size={42}/><h3>Select a channel</h3><p>Your live stream will appear here.</p></div>}</div>
+          <div className="live-now">
+            <div><span className="live-dot"/> {activeChannel?'LIVE NOW':'READY'}</div>
+            <h2>{activeChannel?.name||'JOKSTREAM Live'}</h2>
+            {livePlaybackMessage&&<p className="live-playback-status">{livePlaybackMessage}</p>}
+            {activeChannel&&livePlaybackMessage&&<button className="outline-button live-playback-retry" onClick={()=>setActiveChannel({...activeChannel,_retry:Date.now()})}><RefreshCw size={14}/> Retry playback</button>}
+          </div>
+        </div>
+        <div className="page-title live-page-title"><span className="eyebrow">LIVE BROADCAST</span><h1>Live TV</h1><p>Choose a channel below to start watching.</p></div>
+        <div className="live-browser"><aside className="playlist-panel"><div className="channel-panel-head"><h3>PLAYLIST <span>{groups.length}</span></h3><button className="icon-button" onClick={loadChannels} disabled={liveLoading}><RefreshCw size={17}/></button></div><div className="playlist-list">{groups.map(g=><button key={g} className={group===g?'selected-group':''} onClick={()=>setGroup(g)}><span>{g==='All'?'All Channels':g}</span><small>{g==='All'?channels.length:channels.filter(c=>c.categoryName===g).length}</small></button>)}</div></aside><aside className="channel-panel channel-panel-browser"><div className="channel-panel-head"><h3>ALL CHANNEL <span>{filteredChannels.length}</span></h3></div><div className="channel-search-wrap"><label className="channel-search"><Search size={16}/><input value={channelQuery} onChange={e=>setChannelQuery(e.target.value)} placeholder="Search channels in this list"/></label><span className="channel-search-hint">FILTER CHANNELS</span></div><div className="channel-list">{visibleChannels.map(ch=><button key={ch.id} className={activeChannel?.id===ch.id?'selected-channel':''} onClick={()=>playChannel(ch)}><span className="channel-logo">{ch.logo?<img src={ch.logo} loading="lazy"/>:<Radio size={18}/>}</span><span>{ch.name}<small>{ch.categoryName}</small></span><Play size={15}/></button>)}{filteredChannels.length>visibleChannelLimit&&<button className="outline-button channel-more" onClick={()=>setVisibleChannelLimit(n=>n+120)}>Show more channels ({filteredChannels.length-visibleChannelLimit} remaining)</button>}</div></aside></div>
+        {liveLoading&&<div className="loading"><LoaderCircle className="spin"/> Loading channels…</div>}
+        {liveError&&<div className="notice live-notice"><Info size={17}/><span>{liveError}</span><button className="outline-button" onClick={loadChannels}>Retry</button></div>}
+      </>}
       {section==='My List'&&<><div className="page-title"><span className="eyebrow">YOUR COLLECTION</span><h1>My List</h1><p>Titles you have saved for later.</p></div>{filteredSaved.length?<div className="poster-grid">{filteredSaved.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>:<div className="empty-state"><Bookmark size={35}/><h3>Your list is waiting</h3><p>Save a movie or series to find it here.</p></div>}</>}
       {search&&section==='Home'&&<section className="search-results"><div className="section-head"><h2>Search results</h2></div>{searchResults.length?<div className="poster-row">{searchResults.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>:<p className="muted">Search within the latest loaded catalogue.</p>}</section>}
       {notice&&<div className="notice"><Info size={17}/>{notice}</div>}
