@@ -86,9 +86,11 @@ export default function LiveDiagnostic() {
     startedAtRef.current = performance.now();
     setEvents([]);
     setMetrics({ videoCodec: '—', audioCodec: '—', speed: '—', buffered: '—', readyState: '0', networkState: '0', elapsed: '0s' });
-    setStatus('Starting ' + (mode === 'ts' ? 'MPEG-TS' : 'HLS') + ' playback…');
+    setStatus('Starting ' + (mode === 'ts' ? 'MPEG-TS' : mode === 'aac' ? 'AAC audio conversion' : 'HLS') + ' playback…');
     const extension = mode === 'hls' ? 'm3u8' : 'ts';
-    const url = API + '/stream/live/' + encodeURIComponent(selected.stream_id) + '.' + extension;
+    const url = mode === 'aac'
+      ? 'https://jokstream-audio-relay.onrender.com/audio/live/' + encodeURIComponent(selected.stream_id) + '.ts'
+      : API + '/stream/live/' + encodeURIComponent(selected.stream_id) + '.' + extension;
     const report = (message, detail = '') => {
       if (disposed) return;
       setStatus(message);
@@ -125,12 +127,13 @@ export default function LiveDiagnostic() {
     stopPlayer();
     video.pause();
     video.removeAttribute('src');
-    video.muted = true;
+    video.muted = false;
+    video.volume = 1;
     video.playsInline = true;
-    video.autoplay = true;
+    video.autoplay = false;
     video.load();
 
-    if (mode === 'ts') {
+    if (mode !== 'hls') {
       if (!mpegts.isSupported()) {
         report('MPEG-TS NOT SUPPORTED', 'This browser does not expose the Media Source Extensions required by mpegts.js.');
       } else {
@@ -151,8 +154,7 @@ export default function LiveDiagnostic() {
         try {
           player.attachMediaElement(video);
           player.load();
-          player.play().catch(error => report('Autoplay blocked — tap Play', error?.message));
-          report('MPEG-TS request started', url);
+          report(mode === 'aac' ? 'AAC relay request started — tap Play for sound' : 'MPEG-TS request started — tap Play for sound', url);
         } catch (error) {
           report('MPEG-TS INITIALIZATION ERROR', error?.message);
         }
@@ -214,13 +216,14 @@ export default function LiveDiagnostic() {
         <div className="lab-player-top">
           <div><span className="lab-eyebrow">LIVE DIAGNOSTIC PLAYER</span><h1>{selected?.name || 'Select a channel'}</h1><p>{selected ? 'M3U ID: ' + selected.stream_id + ' · ' + (selected.category_name || 'Live') : 'The original M3U channel IDs are used for playback.'}</p></div>
           <div className="lab-mode">
-            <button className={mode === 'ts' ? 'active' : ''} onClick={() => setMode('ts')}>MPEG-TS</button>
+            <button className={mode === 'ts' ? 'active' : ''} onClick={() => setMode('ts')}>Direct TS</button>
+            <button className={mode === 'aac' ? 'active' : ''} onClick={() => setMode('aac')}>AAC audio</button>
             <button className={mode === 'hls' ? 'active' : ''} onClick={() => setMode('hls')}>HLS</button>
           </div>
         </div>
-        <video ref={videoRef} controls playsInline autoPlay muted preload="none" />
+        <video ref={videoRef} controls playsInline preload="none" />
         <div className="lab-status"><span className={status.startsWith('PLAYING') ? 'live-dot ok' : 'live-dot'} />{status}</div>
-        <div className="lab-player-foot"><span>Muted on start · use the video speaker control to enable sound</span><button onClick={() => selected && setRetryKey(value => value + 1)}>Retry channel</button></div>
+        <div className="lab-player-foot"><span>Sound enabled · tap the video Play button to start audio playback</span><button onClick={() => selected && setRetryKey(value => value + 1)}>Retry channel</button></div>
       </section>
       <section className="lab-grid">
         <div className="lab-panel">
