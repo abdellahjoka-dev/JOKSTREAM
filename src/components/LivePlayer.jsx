@@ -2,13 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import mpegts from 'mpegts.js';
 import './LivePlayer.css';
 
-const API = 'https://jokstream-api.abdonarjah.workers.dev';
 const AUDIO_RELAY = 'https://jokstream-audio-relay.onrender.com';
 
 /**
- * Direct live-TV player.
- * Opens one continuous MPEG-TS request through jokstream-api.
- * No preliminary Range/probe request is made.
+ * Live-TV player.
+ * Uses the AAC compatibility relay so Android Chrome receives H.264 + AAC.
+ * Keeps a continuous MPEG-TS connection and a jitter-tolerant playback buffer.
  */
 export default function LivePlayer({ channel, onStatus }) {
   const videoRef = useRef(null);
@@ -53,8 +52,6 @@ export default function LivePlayer({ channel, onStatus }) {
 
     cleanup();
     video.removeAttribute('src');
-    // Use the background AAC compatibility relay for every live channel.
-    // Keep sound enabled; browsers may require a tap on Play to start audible playback.
     video.muted = false;
     video.playsInline = true;
     video.autoplay = false;
@@ -72,10 +69,18 @@ export default function LivePlayer({ channel, onStatus }) {
         {
           enableWorker: true,
           enableStashBuffer: true,
-          stashInitialSize: 128,
+          // mpegts.js default is 384 KB; use a modestly larger cushion for mobile jitter.
+          stashInitialSize: 512 * 1024,
+          // Keep the live HTTP connection open instead of lazy-aborting it after prebuffering.
+          lazyLoad: false,
           liveBufferLatencyChasing: true,
-          liveBufferLatencyMaxLatency: 12,
-          liveBufferLatencyMinRemain: 2
+          // Favor stable playback over ultra-low latency on variable mobile networks.
+          liveBufferLatencyMaxLatency: 25,
+          liveBufferLatencyMinRemain: 5,
+          // Prevent old back-buffer data from accumulating during long viewing sessions.
+          autoCleanupSourceBuffer: true,
+          autoCleanupMaxBackwardDuration: 60,
+          autoCleanupMinBackwardDuration: 30
         }
       );
       engineRef.current = engine;
