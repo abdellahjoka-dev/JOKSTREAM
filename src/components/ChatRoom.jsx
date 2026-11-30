@@ -26,6 +26,7 @@ export default function ChatRoom({roomKey,title,roomKind='channel'}){
   const [status,setStatus]=useState('Connecting…');
   const [error,setError]=useState('');
   const channelRef=useRef(null);
+  const messagesRef=useRef(null);
   const sessionId=useMemo(getSessionId,[]);
   const nicknameReady=nickname.trim().length>=2;
 
@@ -77,6 +78,16 @@ export default function ChatRoom({roomKey,title,roomKind='channel'}){
     };
   },[roomKey,title,roomKind,sessionId]);
 
+  useEffect(()=>{
+    if(channelRef.current&&status==='Connected'){
+      channelRef.current.track({nickname:nickname.trim()||'Guest',joined_at:new Date().toISOString()});
+    }
+  },[nickname,status]);
+  useEffect(()=>{
+    const node=messagesRef.current;
+    if(node)node.scrollTop=node.scrollHeight;
+  },[messages]);
+
   const saveNickname=value=>{
     const clean=value.trim().slice(0,24);
     setNickname(clean);
@@ -105,7 +116,7 @@ export default function ChatRoom({roomKey,title,roomKind='channel'}){
       <div className="jok-chat-toolbar"><span className={status==='Connected'?'online':''}><i/> {status}</span><span>Nickname only · Be respectful</span></div>
       {!supabase&&<p className="jok-chat-error">Chat connection settings are not configured yet.</p>}
       {!nicknameReady&&<form className="jok-chat-nickname" onSubmit={e=>{e.preventDefault();saveNickname(e.currentTarget.elements.nickname.value);}}><label>Choose your nickname to join</label><div><input name="nickname" maxLength="24" minLength="2" placeholder="Your nickname" required/><button type="submit">Join chat</button></div></form>}
-      <div className="jok-chat-messages">
+      <div className="jok-chat-messages" ref={messagesRef}>
         {messages.length===0?<div className="jok-chat-empty"><MessageCircle size={24}/><strong>Start the conversation</strong><span>Say hello to everyone watching</span></div>:messages.map(message=><article className="jok-chat-message" key={message.id}><div><strong>{message.nickname}</strong><time>{timeLabel(message.created_at)}</time></div><p>{message.body}</p></article>)}
       </div>
       {nicknameReady&&<div className="jok-chat-compose">
