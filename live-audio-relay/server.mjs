@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 const PORT = Number(process.env.PORT || 10000);
 const UPSTREAM = 'https://jokstream-api.abdonarjah.workers.dev';
@@ -77,6 +78,16 @@ const server = http.createServer(async (req, res) => {
 
     let stderr = '';
     child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-1800); });
+    child.stdin.on('error', error => {
+      if (!controller.signal.aborted && error?.code !== 'EPIPE') {
+        console.error('FFmpeg input error:', error?.message || error);
+      }
+    });
+    child.stdout.on('error', error => {
+      if (!res.destroyed && error?.code !== 'EPIPE') {
+        console.error('FFmpeg output error:', error?.message || error);
+      }
+    });
     child.on('error', error => {
       if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'text/plain' }); res.end('FFmpeg start failed'); }
       release();
@@ -95,7 +106,16 @@ const server = http.createServer(async (req, res) => {
       'X-Content-Type-Options': 'nosniff'
     });
     child.stdout.pipe(res);
-    Readable.fromWeb(upstream.body).pipe(child.stdin);
+    // Client disconnects intentionally abort the upstream fetch. Catch the
+    // resulting AbortError so it cannot crash/restart the entire relay process.
+    const upstreamStream = Readable.fromWeb(upstream.body);
+    pipeline(upstreamStream, child.stdin).catch(error => {
+      if (!controller.signal.aborted && error?.code !== 'EPIPE') {
+        console.error('Upstream-to-FFmpeg pipeline error:', error?.message || error);
+        if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain' });
+        if (!res.destroyed && !res.writableEnded) res.end();
+      }
+    });
   } catch (error) {
     if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'text/plain' }); res.end('Audio relay error'); }
     release();
