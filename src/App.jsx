@@ -11,7 +11,7 @@ const FLIX = 'https://jokflix.abdonarjah.workers.dev';
 const VIDSRC = 'https://vidsrc.sh';
 const IMAGE = 'https://image.tmdb.org/t/p/';
 
-const LIVE_DB_NAME = 'jokstream-live-cache-v2';
+const LIVE_DB_NAME = 'jokstream-live-cache-v3';
 function openLiveDb(){
   return new Promise((resolve,reject)=>{
     if(!('indexedDB' in window)){reject(new Error('IndexedDB unavailable'));return;}
