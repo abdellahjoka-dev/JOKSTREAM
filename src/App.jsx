@@ -4,8 +4,7 @@ import {
   Star, X, Plus, Check, Flame, Crown, Menu, LoaderCircle, ArrowLeft,
   Maximize2, RefreshCw, CalendarDays, Info, ListVideo
 } from 'lucide-react';
-import mpegts from 'mpegts.js';
-import Hls from 'hls.js';
+import LivePlayer from './components/LivePlayer.jsx';
 
 const API = 'https://jokstream-api.abdonarjah.workers.dev';
 const FLIX = 'https://jokflix.abdonarjah.workers.dev';
@@ -153,9 +152,6 @@ function App() {
   const [liveLoading,setLiveLoading]=useState(false);
   const [livePlaybackMessage,setLivePlaybackMessage]=useState('');
   const [visibleChannelLimit,setVisibleChannelLimit]=useState(120);
-  const videoRef=useRef(null);
-  const engineRef=useRef(null);
-  const hlsRef=useRef(null);
   const playerWrap=useRef(null);
 
   const toggleSaved = item => {
@@ -281,107 +277,8 @@ function App() {
     return()=>{cancelled=true;};
   },[selected]);
   useEffect(()=>{if(section==='Movies')loadBrowse('movie',1);if(section==='Series')loadBrowse('tv',1);if(section==='Live TV'&&!channels.length)loadChannels();},[section]);
-  useEffect(()=>()=>{try{engineRef.current?.destroy();}catch{}},[]);
   const openPlayer=(item,s=1,e=1)=>{setSelected(null);setSeason(s);setEpisode(e);setPlayer({...item,season:s,episode:e});};
   const playChannel=ch=>{setLivePlaybackMessage('Connecting to '+ch.name+'…');setActiveChannel(ch);setPlayer(null);};
-  useEffect(()=>{
-    if(section!=='Live TV'||!activeChannel||!videoRef.current)return;
-    const video=videoRef.current;
-    const channelId=encodeURIComponent(activeChannel.id);
-    const url=API+'/stream/live/'+channelId+'.ts';
-    let disposed=false;
-    const probeController=new AbortController();
-    const setPlaybackMessage=message=>{if(!disposed)setLivePlaybackMessage(message);};
-    const onPlaying=()=>setPlaybackMessage('');
-    const onWaiting=()=>setPlaybackMessage('Buffering live stream…');
-    const onVideoError=()=>setPlaybackMessage('Video element error '+(video.error?.code||'unknown')+'.');
-    video.addEventListener('playing',onPlaying);
-    video.addEventListener('waiting',onWaiting);
-    video.addEventListener('error',onVideoError);
-    try{engineRef.current?.destroy();}catch{}
-    try{hlsRef.current?.destroy();}catch{}
-    engineRef.current=null;
-    hlsRef.current=null;
-    const startPlayback=async()=>{
-      setPlaybackMessage('Checking stream format and connecting…');
-      let response,reader,firstChunk=new Uint8Array(0);
-      try{
-        response=await fetch(url,{method:'GET',headers:{Accept:'*/*',Range:'bytes=0-4095'},cache:'no-store',signal:probeController.signal});
-        if(!response.ok)throw new Error('Stream proxy returned HTTP '+response.status);
-        const contentType=(response.headers.get('content-type')||'').toLowerCase();
-        reader=response.body?.getReader();
-        if(reader){
-          const first=await reader.read();
-          if(first.value)firstChunk=first.value.slice(0,512);
-          await reader.cancel().catch(()=>{});
-        }
-        if(disposed)return;
-        const sample=new TextDecoder().decode(firstChunk).trimStart();
-        const isHls=contentType.includes('mpegurl')||contentType.includes('vnd.apple.mpegurl')||sample.startsWith('#EXTM3U');
-        const isHtmlOrJson=contentType.includes('text/html')||contentType.includes('application/json')||sample.startsWith('<!doctype')||sample.startsWith('{');
-        if(isHtmlOrJson)throw new Error('The stream endpoint returned a page or JSON response instead of video data.');
-        if(isHls){
-          if(Hls.isSupported()){
-            setPlaybackMessage('HLS stream detected. Starting HLS player…');
-            const hls=new Hls({enableWorker:true,lowLatencyMode:false,backBufferLength:30,maxBufferLength:30});
-            hlsRef.current=hls;
-            hls.on(Hls.Events.ERROR,(_,data)=>{
-              if(disposed||hlsRef.current!==hls||!data.fatal)return;
-              setPlaybackMessage('HLS playback error: '+(data.details||data.type||'unknown')+'.');
-              if(data.type===Hls.ErrorTypes.NETWORK_ERROR)hls.startLoad();
-              else if(data.type===Hls.ErrorTypes.MEDIA_ERROR)hls.recoverMediaError();
-              else hls.destroy();
-            });
-            hls.on(Hls.Events.MANIFEST_PARSED,()=>{
-              if(!disposed&&hlsRef.current===hls)video.play().catch(error=>setPlaybackMessage('Tap the video to start playback. '+String(error?.message||'')));
-            });
-            hls.loadSource(url);
-            hls.attachMedia(video);
-            return;
-          }
-          if(video.canPlayType('application/vnd.apple.mpegurl')){
-            video.src=url;
-            await video.play().catch(error=>setPlaybackMessage('Tap the video to start playback. '+String(error?.message||'')));
-            return;
-          }
-          throw new Error('HLS was detected, but this browser cannot play HLS.');
-        }
-        const looksLikeTs=firstChunk.length>0&&firstChunk[0]===0x47&&(firstChunk.length<189||firstChunk[188]===0x47);
-        if(!mpegts.isSupported())throw new Error('This browser does not support MPEG-TS playback through Media Source Extensions.');
-        if(!looksLikeTs&&!contentType.includes('video/mp2t')&&!contentType.includes('mp2t')&&!contentType.includes('octet-stream')){
-          setPlaybackMessage('Stream format is not explicit; trying MPEG-TS compatibility mode…');
-        }else{
-          setPlaybackMessage('MPEG-TS stream detected. Starting player…');
-        }
-        const engine=mpegts.createPlayer({type:'mpegts',isLive:true,url},{enableWorker:true,enableStashBuffer:true,stashInitialSize:128});
-        engineRef.current=engine;
-        engine.on(mpegts.Events.ERROR,(type,detail,info)=>{
-          if(disposed||engineRef.current!==engine)return;
-          const reason=[type,detail,info?.msg,info?.code].filter(Boolean).map(String).join(' / ');
-          setPlaybackMessage('MPEG-TS playback error: '+(reason||'unknown')+'.');
-        });
-        engine.attachMediaElement(video);
-        engine.load();
-        engine.play().catch(error=>setPlaybackMessage('Player start failed: '+String(error?.message||error||'unknown')+'.'));
-      }catch(error){
-        if(!disposed&&error?.name!=='AbortError')setPlaybackMessage('Could not start live stream: '+String(error?.message||error||'unknown')+'.');
-      }
-    };
-    startPlayback();
-    return()=>{
-      disposed=true;
-      probeController.abort();
-      video.removeEventListener('playing',onPlaying);
-      video.removeEventListener('waiting',onWaiting);
-      video.removeEventListener('error',onVideoError);
-      try{hlsRef.current?.destroy();}catch{}
-      hlsRef.current=null;
-      try{engineRef.current?.pause();engineRef.current?.unload();engineRef.current?.detachMediaElement();engineRef.current?.destroy();}catch{}
-      engineRef.current=null;
-      video.removeAttribute('src');
-      video.load();
-    };
-  },[activeChannel,section]);
   const filteredChannels=useMemo(()=>channels.filter(c=>(group==='All'||c.categoryName===group)&&c.name.toLowerCase().includes(channelQuery.toLowerCase())),[channels,group,channelQuery]);
   const visibleChannels=useMemo(()=>filteredChannels.slice(0,visibleChannelLimit),[filteredChannels,visibleChannelLimit]);
   useEffect(()=>{setVisibleChannelLimit(120);},[group,channelQuery]);
@@ -416,12 +313,12 @@ function App() {
       {(section==='Movies'||section==='Series')&&<><div className="page-title"><span className="eyebrow">BROWSE COLLECTION</span><h1>{section}</h1><p>Only titles confirmed in the connected video catalogue are shown.</p></div><div className="catalog-filters"><label>Genre <select value={genreFilter} onChange={e=>setGenreFilter(e.target.value)}><option>All</option>{availableGenres.map(g=><option key={g}>{g}</option>)}</select></label><label>Production company <select value={companyFilter} onChange={e=>setCompanyFilter(e.target.value)}><option>All</option>{availableCompanies.map(c=><option key={c}>{c}</option>)}</select></label><span>Newest first</span></div><div className="poster-grid">{filteredItems.map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div>{loading&&<div className="loading"><LoaderCircle className="spin"/> Loading catalogue…</div>}<div className="catalog-pagination"><button className="outline-button" disabled={loading||page<=1} onClick={()=>loadBrowse(section==='Movies'?'movie':'tv',page-1,false)}>Back</button><span>Page {page}</span><button className="outline-button" disabled={loading||!hasNext} onClick={()=>loadBrowse(section==='Movies'?'movie':'tv',page+1,false)}>Next</button></div></>}
       {section==='Live TV'&&<>
         <div className="live-player live-player-wide">
-          <div className="live-screen">{activeChannel?<video ref={videoRef} controls playsInline/>:<div className="live-placeholder"><Radio size={42}/><h3>Select a channel</h3><p>Your live stream will appear here.</p></div>}</div>
+          <div className="live-screen">{activeChannel?<LivePlayer key={activeChannel.id+':'+(activeChannel._retry||0)} channel={activeChannel} onStatus={setLivePlaybackMessage}/>:<div className="live-placeholder"><Radio size={42}/><h3>Select a channel</h3><p>Your live stream will appear here.</p></div>}</div>
           <div className="live-now">
             <div><span className="live-dot"/> {activeChannel?'LIVE NOW':'READY'}</div>
             <h2>{activeChannel?.name||'JOKSTREAM Live'}</h2>
             {livePlaybackMessage&&<p className="live-playback-status">{livePlaybackMessage}</p>}
-            {activeChannel&&livePlaybackMessage&&<button className="outline-button live-playback-retry" onClick={()=>setActiveChannel({...activeChannel,_retry:Date.now()})}><RefreshCw size={14}/> Retry playback</button>}
+            
           </div>
         </div>
         <div className="page-title live-page-title"><span className="eyebrow">LIVE BROADCAST</span><h1>Live TV</h1><p>Choose a channel below to start watching.</p></div>
