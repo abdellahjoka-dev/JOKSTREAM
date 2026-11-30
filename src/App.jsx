@@ -5,6 +5,7 @@ import {
   Maximize2, RefreshCw, CalendarDays, Info, ListVideo
 } from 'lucide-react';
 import mpegts from 'mpegts.js';
+import Hls from 'hls.js';
 
 const API = 'https://jokstream-api.abdonarjah.workers.dev';
 const FLIX = 'https://jokflix.abdonarjah.workers.dev';
@@ -154,6 +155,7 @@ function App() {
   const [visibleChannelLimit,setVisibleChannelLimit]=useState(120);
   const videoRef=useRef(null);
   const engineRef=useRef(null);
+  const hlsRef=useRef(null);
   const playerWrap=useRef(null);
 
   const toggleSaved = item => {
@@ -288,6 +290,7 @@ function App() {
     const channelId=encodeURIComponent(activeChannel.id);
     const url=API+'/stream/live/'+channelId+'.ts';
     let disposed=false;
+    const probeController=new AbortController();
     const setPlaybackMessage=message=>{if(!disposed)setLivePlaybackMessage(message);};
     const onPlaying=()=>setPlaybackMessage('');
     const onWaiting=()=>setPlaybackMessage('Buffering live stream…');
@@ -296,25 +299,83 @@ function App() {
     video.addEventListener('waiting',onWaiting);
     video.addEventListener('error',onVideoError);
     try{engineRef.current?.destroy();}catch{}
-    if(mpegts.isSupported()){
-      const engine=mpegts.createPlayer({type:'mpegts',isLive:true,url},{enableWorker:true,enableStashBuffer:true,stashInitialSize:128});
-      engineRef.current=engine;
-      engine.on(mpegts.Events.ERROR,(type,detail,info)=>{
-        if(disposed||engineRef.current!==engine)return;
-        const reason=[type,detail,info?.msg,info?.code].filter(Boolean).map(String).join(' / ');
-        setPlaybackMessage('MPEG-TS playback error: '+(reason||'unknown')+'.');
-      });
-      engine.attachMediaElement(video);
-      engine.load();
-      engine.play().catch(error=>setPlaybackMessage('Player start failed: '+String(error?.message||error||'unknown')+'.'));
-    }else{
-      setPlaybackMessage('This browser does not support MPEG-TS playback through Media Source Extensions.');
-    }
+    try{hlsRef.current?.destroy();}catch{}
+    engineRef.current=null;
+    hlsRef.current=null;
+    const startPlayback=async()=>{
+      setPlaybackMessage('Checking stream format and connecting…');
+      let response,reader,firstChunk=new Uint8Array(0);
+      try{
+        response=await fetch(url,{method:'GET',headers:{Accept:'*/*',Range:'bytes=0-4095'},cache:'no-store',signal:probeController.signal});
+        if(!response.ok)throw new Error('Stream proxy returned HTTP '+response.status);
+        const contentType=(response.headers.get('content-type')||'').toLowerCase();
+        reader=response.body?.getReader();
+        if(reader){
+          const first=await reader.read();
+          if(first.value)firstChunk=first.value.slice(0,512);
+          await reader.cancel().catch(()=>{});
+        }
+        if(disposed)return;
+        const sample=new TextDecoder().decode(firstChunk).trimStart();
+        const isHls=contentType.includes('mpegurl')||contentType.includes('vnd.apple.mpegurl')||sample.startsWith('#EXTM3U');
+        const isHtmlOrJson=contentType.includes('text/html')||contentType.includes('application/json')||sample.startsWith('<!doctype')||sample.startsWith('{');
+        if(isHtmlOrJson)throw new Error('The stream endpoint returned a page or JSON response instead of video data.');
+        if(isHls){
+          if(Hls.isSupported()){
+            setPlaybackMessage('HLS stream detected. Starting HLS player…');
+            const hls=new Hls({enableWorker:true,lowLatencyMode:false,backBufferLength:30,maxBufferLength:30});
+            hlsRef.current=hls;
+            hls.on(Hls.Events.ERROR,(_,data)=>{
+              if(disposed||hlsRef.current!==hls||!data.fatal)return;
+              setPlaybackMessage('HLS playback error: '+(data.details||data.type||'unknown')+'.');
+              if(data.type===Hls.ErrorTypes.NETWORK_ERROR)hls.startLoad();
+              else if(data.type===Hls.ErrorTypes.MEDIA_ERROR)hls.recoverMediaError();
+              else hls.destroy();
+            });
+            hls.on(Hls.Events.MANIFEST_PARSED,()=>{
+              if(!disposed&&hlsRef.current===hls)video.play().catch(error=>setPlaybackMessage('Tap the video to start playback. '+String(error?.message||'')));
+            });
+            hls.loadSource(url);
+            hls.attachMedia(video);
+            return;
+          }
+          if(video.canPlayType('application/vnd.apple.mpegurl')){
+            video.src=url;
+            await video.play().catch(error=>setPlaybackMessage('Tap the video to start playback. '+String(error?.message||'')));
+            return;
+          }
+          throw new Error('HLS was detected, but this browser cannot play HLS.');
+        }
+        const looksLikeTs=firstChunk.length>0&&firstChunk[0]===0x47&&(firstChunk.length<189||firstChunk[188]===0x47);
+        if(!mpegts.isSupported())throw new Error('This browser does not support MPEG-TS playback through Media Source Extensions.');
+        if(!looksLikeTs&&!contentType.includes('video/mp2t')&&!contentType.includes('mp2t')&&!contentType.includes('octet-stream')){
+          setPlaybackMessage('Stream format is not explicit; trying MPEG-TS compatibility mode…');
+        }else{
+          setPlaybackMessage('MPEG-TS stream detected. Starting player…');
+        }
+        const engine=mpegts.createPlayer({type:'mpegts',isLive:true,url},{enableWorker:true,enableStashBuffer:true,stashInitialSize:128});
+        engineRef.current=engine;
+        engine.on(mpegts.Events.ERROR,(type,detail,info)=>{
+          if(disposed||engineRef.current!==engine)return;
+          const reason=[type,detail,info?.msg,info?.code].filter(Boolean).map(String).join(' / ');
+          setPlaybackMessage('MPEG-TS playback error: '+(reason||'unknown')+'.');
+        });
+        engine.attachMediaElement(video);
+        engine.load();
+        engine.play().catch(error=>setPlaybackMessage('Player start failed: '+String(error?.message||error||'unknown')+'.'));
+      }catch(error){
+        if(!disposed&&error?.name!=='AbortError')setPlaybackMessage('Could not start live stream: '+String(error?.message||error||'unknown')+'.');
+      }
+    };
+    startPlayback();
     return()=>{
       disposed=true;
+      probeController.abort();
       video.removeEventListener('playing',onPlaying);
       video.removeEventListener('waiting',onWaiting);
       video.removeEventListener('error',onVideoError);
+      try{hlsRef.current?.destroy();}catch{}
+      hlsRef.current=null;
       try{engineRef.current?.pause();engineRef.current?.unload();engineRef.current?.detachMediaElement();engineRef.current?.destroy();}catch{}
       engineRef.current=null;
       video.removeAttribute('src');
