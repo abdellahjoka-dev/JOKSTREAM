@@ -1,98 +1,58 @@
 import React, { useEffect, useRef, useState } from 'react';
 import mpegts from 'mpegts.js';
-import Hls from 'hls.js';
 import './LivePlayer.css';
 
 const API = 'https://jokstream-api.abdonarjah.workers.dev';
 
 /**
- * Dedicated live-TV player. It is intentionally isolated from VOD/series playback.
- * MPEG-TS is attempted first (the current Tuliprox live path); HLS is a fallback
- * if the TS engine reports a fatal stream error.
+ * Dedicated live-TV player for the current Tuliprox MPEG-TS endpoint.
+ * Do not pass a .ts URL to hls.js: HLS requires a real .m3u8 manifest.
  */
-export default function LivePlayer({ channel, onStatus }) {
+export default function LivePlayer({ channel }) {
   const videoRef = useRef(null);
   const engineRef = useRef(null);
-  const hlsRef = useRef(null);
   const [attempt, setAttempt] = useState(0);
-  const [error, setError] = useState('');
+  const [status, setStatus] = useState('Preparing live stream…');
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !channel?.id) return undefined;
     let disposed = false;
-    let hlsFallbackStarted = false;
     const url = API + '/stream/live/' + encodeURIComponent(channel.id) + '.ts';
+
     const report = message => {
-      if (disposed) return;
-      setError(message || '');
-      onStatus?.(message || '');
+      if (!disposed) setStatus(message);
     };
-    const cleanupEngines = () => {
-      try { hlsRef.current?.destroy(); } catch {}
-      hlsRef.current = null;
-      try {
-        engineRef.current?.pause();
-        engineRef.current?.unload();
-        engineRef.current?.detachMediaElement();
-        engineRef.current?.destroy();
-      } catch {}
+    const cleanup = () => {
+      const engine = engineRef.current;
       engineRef.current = null;
+      if (!engine) return;
+      try { engine.pause(); } catch {}
+      try { engine.unload(); } catch {}
+      try { engine.detachMediaElement(); } catch {}
+      try { engine.destroy(); } catch {}
     };
-    const onPlaying = () => report('');
+    const onPlaying = () => report('Playing live');
     const onWaiting = () => report('Buffering live stream…');
-    const onVideoError = () => report('Video playback error ' + (video.error?.code || 'unknown') + '.');
+    const onStalled = () => report('Stream stalled while waiting for data.');
+    const onVideoError = () => {
+      const e = video.error;
+      report('Browser video error' + (e ? ' (code ' + e.code + ')' : '') + '.');
+    };
+
     video.addEventListener('playing', onPlaying);
     video.addEventListener('waiting', onWaiting);
+    video.addEventListener('stalled', onStalled);
     video.addEventListener('error', onVideoError);
 
-    const startHlsFallback = () => {
-      if (disposed || hlsFallbackStarted) return;
-      hlsFallbackStarted = true;
-      cleanupEngines();
-      if (Hls.isSupported()) {
-        report('Trying HLS playback fallback…');
-        const hls = new Hls({
-          enableWorker: true,
-          lowLatencyMode: false,
-          backBufferLength: 30,
-          maxBufferLength: 30,
-          manifestLoadingMaxRetry: 3,
-          levelLoadingMaxRetry: 4
-        });
-        hlsRef.current = hls;
-        hls.on(Hls.Events.ERROR, (_, data) => {
-          if (disposed || hlsRef.current !== hls || !data.fatal) return;
-          report('HLS error: ' + (data.details || data.type || 'unknown') + '.');
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
-          else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
-          else report('HLS cannot play this stream. Check the channel source or proxy.');
-        });
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          if (!disposed && hlsRef.current === hls) {
-            video.play().catch(() => report('Tap the video play button to start the live stream.'));
-          }
-        });
-        hls.loadSource(url);
-        hls.attachMedia(video);
-        return;
-      }
-      if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = url;
-        video.play().catch(() => report('Tap the video play button to start the live stream.'));
-      } else {
-        report('This browser cannot play HLS. MPEG-TS playback also failed for this channel.');
-      }
-    };
-
-    report('Connecting to ' + channel.name + '…');
-    cleanupEngines();
+    cleanup();
     video.removeAttribute('src');
     video.load();
 
     if (!mpegts.isSupported()) {
-      startHlsFallback();
+      report('This browser does not support Media Source Extensions required for MPEG-TS.');
     } else {
+      report('Connecting to ' + channel.name + ' via MPEG-TS…');
       const engine = mpegts.createPlayer(
         { type: 'mpegts', isLive: true, url },
         {
@@ -107,20 +67,27 @@ export default function LivePlayer({ channel, onStatus }) {
       engineRef.current = engine;
       engine.on(mpegts.Events.ERROR, (type, detail, info) => {
         if (disposed || engineRef.current !== engine) return;
-        const reason = [type, detail, info?.msg, info?.code].filter(Boolean).map(String).join(' / ');
-        report('MPEG-TS error: ' + (reason || 'unknown') + '. Trying HLS fallback…');
-        startHlsFallback();
+        const parts = [type, detail, info?.code, info?.msg].filter(Boolean).map(String);
+        report('MPEG-TS error: ' + (parts.join(' / ') || 'unknown error') +
+          '. No HLS fallback was attempted because this channel URL is .ts, not .m3u8.');
       });
       engine.on(mpegts.Events.LOADING_COMPLETE, () => {
-        if (!disposed) report('The live stream ended. You can retry the channel.');
+        if (!disposed) report('The stream ended or the server closed the connection.');
+      });
+      engine.on(mpegts.Events.MEDIA_INFO, info => {
+        if (!disposed) {
+          const tracks = [info?.videoCodec, info?.audioCodec].filter(Boolean).join(' + ');
+          report(tracks ? 'Stream data received (' + tracks + '); waiting for playback…' : 'Stream data received; waiting for playback…');
+        }
       });
       try {
         engine.attachMediaElement(video);
         engine.load();
-        engine.play().catch(() => report('Stream connected. Tap the video play button if playback does not start.'));
-      } catch (e) {
-        report('Could not initialize MPEG-TS: ' + (e?.message || 'unknown') + '.');
-        startHlsFallback();
+        engine.play().catch(err => {
+          if (!disposed) report('Playback could not start: ' + (err?.message || 'tap Play on the video controls.'));
+        });
+      } catch (err) {
+        report('Could not initialize MPEG-TS: ' + (err?.message || 'unknown error') + '.');
       }
     }
 
@@ -128,18 +95,19 @@ export default function LivePlayer({ channel, onStatus }) {
       disposed = true;
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('waiting', onWaiting);
+      video.removeEventListener('stalled', onStalled);
       video.removeEventListener('error', onVideoError);
-      cleanupEngines();
+      cleanup();
       video.removeAttribute('src');
       video.load();
     };
-  }, [channel?.id, attempt, onStatus]);
+  }, [channel?.id, attempt, channel?.name]);
 
   return (
     <div className="jok-live-player">
       <video ref={videoRef} controls playsInline autoPlay preload="none" />
       <div className="jok-live-player-actions">
-        {error && <span role="status">{error}</span>}
+        <span role="status">{status}</span>
         <button type="button" onClick={() => setAttempt(value => value + 1)}>
           <span aria-hidden="true">↻</span> Retry channel
         </button>
