@@ -4,12 +4,16 @@ import { Readable } from 'node:stream';
 
 const PORT = Number(process.env.PORT || 10000);
 const UPSTREAM = 'https://jokstream-api.abdonarjah.workers.dev';
-const ALLOWED_ORIGIN = 'https://jokstream-live-lab.onrender.com';
-const MAX_STREAMS = 2;
+const ALLOWED_ORIGINS = new Set([
+  'https://jokstream-site.onrender.com',
+  'https://jokstream-live-lab.onrender.com'
+]);
+const MAX_STREAMS = 4;
 let activeStreams = 0;
 
-function cors(res) {
-  res.setHeader('Access-Control-Allow-Origin', ALLOWED_ORIGIN);
+function cors(req, res) {
+  const origin = req.headers.origin;
+  if (ALLOWED_ORIGINS.has(origin)) res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
   res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Accept-Ranges, Content-Range');
@@ -17,13 +21,13 @@ function cors(res) {
 }
 
 const server = http.createServer(async (req, res) => {
-  cors(res);
+  cors(req, res);
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   if (req.url === '/health' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ ok: true, service: 'JOKSTREAM audio compatibility relay', ffmpeg: true, activeStreams, maxStreams: MAX_STREAMS }));
   }
-  if (req.method !== 'GET' || req.headers.origin !== ALLOWED_ORIGIN) {
+  if (req.method !== 'GET' || !ALLOWED_ORIGINS.has(req.headers.origin)) {
     res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Forbidden');
   }
   const match = req.url.match(/^\/audio\/live\/(\d+)\.ts$/);
