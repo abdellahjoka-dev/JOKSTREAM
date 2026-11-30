@@ -1,0 +1,103 @@
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { Readable } from 'node:stream';
+
+const PORT = Number(process.env.PORT || 10000);
+const UPSTREAM = 'https://jokstream-api.abdonarjah.workers.dev';
+const ALLOWED_ORIGIN = 'https://jokstream-live-lab.onrender.com';
+const MAX_STREAMS = 2;
+let activeStreams = 0;
+
+function cors(res) {
+  res.setHeader('Access-Control-Allow-Origin', ALLOWED_ORIGIN);
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Accept-Ranges, Content-Range');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+}
+
+const server = http.createServer(async (req, res) => {
+  cors(res);
+  if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+  if (req.url === '/health' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: true, service: 'JOKSTREAM audio compatibility relay', ffmpeg: true, activeStreams, maxStreams: MAX_STREAMS }));
+  }
+  if (req.method !== 'GET' || req.headers.origin !== ALLOWED_ORIGIN) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Forbidden');
+  }
+  const match = req.url.match(/^\/audio\/live\/(\d+)\.ts$/);
+  if (!match) { res.writeHead(404); return res.end('Not found'); }
+  if (activeStreams >= MAX_STREAMS) {
+    res.writeHead(503, { 'Retry-After': '5', 'Content-Type': 'text/plain' }); return res.end('Audio relay is at its test concurrency limit');
+  }
+
+  activeStreams++;
+  let released = false;
+  let child;
+  const controller = new AbortController();
+  const release = () => {
+    if (released) return;
+    released = true;
+    activeStreams = Math.max(0, activeStreams - 1);
+    controller.abort();
+    if (child && child.exitCode === null) child.kill('SIGTERM');
+  };
+  res.on('close', () => { if (!res.writableEnded) release(); });
+  req.on('aborted', release);
+
+  try {
+    const upstream = await fetch(UPSTREAM + '/stream/live/' + match[1] + '.ts', {
+      headers: { Accept: '*/*' },
+      signal: controller.signal
+    });
+    if (!upstream.ok || !upstream.body) {
+      const detail = upstream.status + ' ' + upstream.statusText;
+      res.writeHead(upstream.status || 502, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+      res.end('Upstream stream unavailable: ' + detail);
+      release();
+      return;
+    }
+
+    child = spawn('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error',
+      '-fflags', '+discardcorrupt',
+      '-i', 'pipe:0',
+      '-map', '0:v:0?', '-map', '0:a:0?',
+      '-c:v', 'copy',
+      '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-ar', '48000',
+      '-mpegts_flags', '+resend_headers',
+      '-muxdelay', '0', '-muxpreload', '0',
+      '-f', 'mpegts', 'pipe:1'
+    ], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-1800); });
+    child.on('error', error => {
+      if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'text/plain' }); res.end('FFmpeg start failed'); }
+      release();
+    });
+    child.on('close', code => {
+      if (code !== 0 && !res.writableEnded) {
+        if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain' });
+        res.end();
+      }
+      release();
+    });
+
+    res.writeHead(200, {
+      'Content-Type': 'video/mp2t',
+      'Cache-Control': 'no-store, no-transform',
+      'X-Content-Type-Options': 'nosniff'
+    });
+    child.stdout.pipe(res);
+    Readable.fromWeb(upstream.body).pipe(child.stdin);
+  } catch (error) {
+    if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'text/plain' }); res.end('Audio relay error'); }
+    release();
+  }
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log('JOKSTREAM audio relay listening on ' + PORT);
+});
