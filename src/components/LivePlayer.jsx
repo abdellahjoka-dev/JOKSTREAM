@@ -8,7 +8,7 @@ const API = 'https://jokstream-api.abdonarjah.workers.dev';
  * Dedicated live-TV player for the current Tuliprox MPEG-TS endpoint.
  * Do not pass a .ts URL to hls.js: HLS requires a real .m3u8 manifest.
  */
-export default function LivePlayer({ channel }) {
+export default function LivePlayer({ channel, onStatus }) {
   const videoRef = useRef(null);
   const engineRef = useRef(null);
   const [attempt, setAttempt] = useState(0);
@@ -21,7 +21,9 @@ export default function LivePlayer({ channel }) {
     const url = API + '/stream/live/' + encodeURIComponent(channel.id) + '.ts';
 
     const report = message => {
-      if (!disposed) setStatus(message);
+      if (disposed) return;
+      setStatus(message);
+      onStatus?.(message);
     };
     const cleanup = () => {
       const engine = engineRef.current;
@@ -101,7 +103,7 @@ export default function LivePlayer({ channel }) {
       video.removeAttribute('src');
       video.load();
     };
-  }, [channel?.id, attempt, channel?.name]);
+  }, [channel?.id, attempt, channel?.name, onStatus]);
 
   return (
     <div className="jok-live-player">
