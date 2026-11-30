@@ -3,6 +3,7 @@ import mpegts from 'mpegts.js';
 import './LivePlayer.css';
 
 const API = 'https://jokstream-api.abdonarjah.workers.dev';
+const AUDIO_RELAY = 'https://jokstream-audio-relay.onrender.com';
 
 /**
  * Direct live-TV player.
@@ -19,7 +20,7 @@ export default function LivePlayer({ channel, onStatus }) {
     const video = videoRef.current;
     if (!video || !channel?.id) return undefined;
     let disposed = false;
-    const url = API + '/stream/live/' + encodeURIComponent(channel.id) + '.ts';
+    const url = AUDIO_RELAY + '/audio/live/' + encodeURIComponent(channel.id) + '.ts';
 
     const report = message => {
       if (disposed) return;
@@ -52,11 +53,11 @@ export default function LivePlayer({ channel, onStatus }) {
 
     cleanup();
     video.removeAttribute('src');
-    // Chrome mobile may reject autoplay with audio. Start muted; the user
-    // can enable sound from the native video controls after playback begins.
-    video.muted = true;
+    // Use the background AAC compatibility relay for every live channel.
+    // Keep sound enabled; browsers may require a tap on Play to start audible playback.
+    video.muted = false;
     video.playsInline = true;
-    video.autoplay = true;
+    video.autoplay = false;
     video.load();
 
     const start = () => {
@@ -65,7 +66,7 @@ export default function LivePlayer({ channel, onStatus }) {
         return;
       }
 
-      report('Connecting directly to the live stream…');
+      report('Connecting to live stream…');
       const engine = mpegts.createPlayer(
         { type: 'mpegts', isLive: true, url },
         {
@@ -101,7 +102,7 @@ export default function LivePlayer({ channel, onStatus }) {
         engine.load();
         engine.play().catch(err => {
           if (!disposed) {
-            report('Playback did not start automatically: ' +
+            report('Tap Play to start live video and sound: ' +
               (err?.message || 'tap Play on the video controls.'));
           }
         });
@@ -126,7 +127,7 @@ export default function LivePlayer({ channel, onStatus }) {
 
   return (
     <div className="jok-live-player">
-      <video ref={videoRef} controls playsInline autoPlay muted preload="none" />
+      <video ref={videoRef} controls playsInline preload="none" />
       <div className="jok-live-player-actions">
         <span role="status">{status}</span>
         <button type="button" onClick={() => setAttempt(value => value + 1)}>
