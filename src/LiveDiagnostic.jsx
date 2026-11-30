@@ -19,6 +19,7 @@ export default function LiveDiagnostic() {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(null);
   const [mode, setMode] = useState('ts');
+  const [retryKey, setRetryKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [catalogError, setCatalogError] = useState('');
   const [status, setStatus] = useState('Choose a channel to begin.');
@@ -184,7 +185,7 @@ export default function LiveDiagnostic() {
       video.removeAttribute('src');
       video.load();
     };
-  }, [selected?.stream_id, mode, stopPlayer, log]);
+  }, [selected?.stream_id, mode, retryKey, stopPlayer, log]);
 
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const shown = useMemo(() => channels, [channels]);
@@ -219,7 +220,7 @@ export default function LiveDiagnostic() {
         </div>
         <video ref={videoRef} controls playsInline autoPlay muted preload="none" />
         <div className="lab-status"><span className={status.startsWith('PLAYING') ? 'live-dot ok' : 'live-dot'} />{status}</div>
-        <div className="lab-player-foot"><span>Muted on start · use the video speaker control to enable sound</span><button onClick={() => selected && setSelected({ ...selected })}>Retry channel</button></div>
+        <div className="lab-player-foot"><span>Muted on start · use the video speaker control to enable sound</span><button onClick={() => selected && setRetryKey(value => value + 1)}>Retry channel</button></div>
       </section>
       <section className="lab-grid">
         <div className="lab-panel">
