@@ -288,25 +288,10 @@ function App() {
     const channelId=encodeURIComponent(activeChannel.id);
     const url=API+'/stream/live/'+channelId+'.ts';
     let disposed=false;
-    let hlsFallbackStarted=false;
     const setPlaybackMessage=message=>{if(!disposed)setLivePlaybackMessage(message);};
-    const startHlsFallback=()=>{
-      if(disposed||hlsFallbackStarted)return;
-      hlsFallbackStarted=true;
-      try{engineRef.current?.destroy();}catch{}
-      engineRef.current=null;
-      if(video.canPlayType('application/vnd.apple.mpegurl')){
-        video.removeAttribute('src');
-        video.load();
-        video.src=API+'/stream/live/'+channelId+'.m3u8';
-        video.play().then(()=>setPlaybackMessage('')).catch(()=>setPlaybackMessage('Native HLS fallback could not start this channel.'));
-      }else{
-        setPlaybackMessage('MPEG-TS playback failed and this browser has no native HLS fallback.');
-      }
-    };
     const onPlaying=()=>setPlaybackMessage('');
     const onWaiting=()=>setPlaybackMessage('Buffering live stream…');
-    const onVideoError=()=>setPlaybackMessage('Video error '+(video.error?.code||'unknown')+'. Check the stream response and try again.');
+    const onVideoError=()=>setPlaybackMessage('Video element error '+(video.error?.code||'unknown')+'.');
     video.addEventListener('playing',onPlaying);
     video.addEventListener('waiting',onWaiting);
     video.addEventListener('error',onVideoError);
@@ -314,16 +299,16 @@ function App() {
     if(mpegts.isSupported()){
       const engine=mpegts.createPlayer({type:'mpegts',isLive:true,url},{enableWorker:true,enableStashBuffer:true,stashInitialSize:128});
       engineRef.current=engine;
-      engine.on(mpegts.Events.ERROR,(type,detail)=>{
+      engine.on(mpegts.Events.ERROR,(type,detail,info)=>{
         if(disposed||engineRef.current!==engine)return;
-        setPlaybackMessage('Stream error: '+String(detail||type||'unknown')+'. Trying native HLS fallback…');
-        startHlsFallback();
+        const reason=[type,detail,info?.msg,info?.code].filter(Boolean).map(String).join(' / ');
+        setPlaybackMessage('MPEG-TS playback error: '+(reason||'unknown')+'.');
       });
       engine.attachMediaElement(video);
       engine.load();
-      engine.play().catch(()=>setPlaybackMessage('Tap Play in the video controls to start playback.'));
+      engine.play().catch(error=>setPlaybackMessage('Player start failed: '+String(error?.message||error||'unknown')+'.'));
     }else{
-      startHlsFallback();
+      setPlaybackMessage('This browser does not support MPEG-TS playback through Media Source Extensions.');
     }
     return()=>{
       disposed=true;
