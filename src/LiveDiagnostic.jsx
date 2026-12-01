@@ -11,6 +11,8 @@ export default function LiveDiagnostic() {
   const engineRef = useRef(null);
   const hlsRef = useRef(null);
   const startedAtRef = useRef(0);
+  const telemetryRef = useRef({ firstPlayAt: 0, playingSince: 0, bufferingSince: 0, playingMs: 0, bufferingMs: 0, rebufferCount: 0, startupMs: null, lastState: 'idle' });
+  const [telemetry, setTelemetry] = useState({ startup: '—', playRatio: '—', bufferAhead: '—', rebuffering: 0, bufferingTime: '0s', playingTime: '0s', network: 'Unknown', downlink: '—', rtt: '—', saveData: 'Unknown', session: '0s', loadTest: 'NOT RUN · 1 viewer' });
   const [channels, setChannels] = useState([]);
   const [categories, setCategories] = useState([]);
   const [page, setPage] = useState(1);
@@ -85,6 +87,9 @@ export default function LiveDiagnostic() {
     if (!video || !selected?.stream_id) return undefined;
     let disposed = false;
     startedAtRef.current = performance.now();
+    telemetryRef.current = { firstPlayAt: 0, playingSince: 0, bufferingSince: 0, playingMs: 0, bufferingMs: 0, rebufferCount: 0, startupMs: null, lastState: 'loading' };
+    const net = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    setTelemetry({ startup: '—', playRatio: '—', bufferAhead: '—', rebuffering: 0, bufferingTime: '0s', playingTime: '0s', network: net?.effectiveType || 'Unknown', downlink: Number.isFinite(net?.downlink) ? net.downlink + ' Mbps' : '—', rtt: Number.isFinite(net?.rtt) ? net.rtt + ' ms' : '—', saveData: net?.saveData ? 'ON' : net ? 'OFF' : 'Unavailable', session: '0s', loadTest: 'NOT RUN · 1 viewer' });
     setEvents([]);
     setHealth({ connection: 'TESTING', firstFrame: 'WAITING', stability: 'TESTING', playingCount: 0, bufferingCount: 0, stallCount: 0, error: '' });
     setMetrics({ videoCodec: '—', audioCodec: '—', speed: '—', buffered: '—', readyState: '0', networkState: '0', elapsed: '0s' });
@@ -102,20 +107,40 @@ export default function LiveDiagnostic() {
       if (disposed) return;
       const ranges = [];
       for (let i = 0; i < video.buffered.length; i++) ranges.push(video.buffered.end(i).toFixed(1) + 's');
-      setMetrics(prev => ({
-        ...prev,
-        buffered: ranges.length ? ranges.join(', ') : '0s',
-        readyState: String(video.readyState),
-        networkState: String(video.networkState),
-        elapsed: Math.max(0, Math.round((performance.now() - startedAtRef.current) / 1000)) + 's'
-      }));
+      const now = performance.now();
+      const t = telemetryRef.current;
+      if (t.lastState === 'playing' && t.playingSince) { t.playingMs += Math.max(0, now - t.playingSince); t.playingSince = now; }
+      if (t.lastState === 'buffering' && t.bufferingSince) { t.bufferingMs += Math.max(0, now - t.bufferingSince); t.bufferingSince = now; }
+      let ahead = 0;
+      for (let i = 0; i < video.buffered.length; i++) {
+        if (video.currentTime >= video.buffered.start(i) && video.currentTime <= video.buffered.end(i)) { ahead = video.buffered.end(i) - video.currentTime; break; }
+      }
+      const elapsed = Math.max(1, now - startedAtRef.current);
+      const totalBuffer = t.bufferingMs + (t.lastState === 'buffering' && t.bufferingSince ? now - t.bufferingSince : 0);
+      setMetrics(prev => ({ ...prev, buffered: ranges.length ? ranges.join(', ') : '0s', readyState: String(video.readyState), networkState: String(video.networkState), elapsed: Math.round(elapsed / 1000) + 's' }));
+      setTelemetry(prev => ({ ...prev, startup: t.startupMs == null ? 'Waiting' : (t.startupMs / 1000).toFixed(1) + 's', playRatio: t.firstPlayAt ? Math.min(100, Math.round((t.playingMs / elapsed) * 100)) + '%' : 'Not started', bufferAhead: ahead.toFixed(1) + 's', rebuffering: t.rebufferCount, bufferingTime: Math.round(totalBuffer / 1000) + 's', playingTime: Math.round(t.playingMs / 1000) + 's', session: Math.round(elapsed / 1000) + 's' }));
     };
     const listeners = {
       loadstart: () => { setHealth(prev => ({ ...prev, connection: 'REQUEST STARTED' })); report('Browser started loading stream'); },
       loadedmetadata: () => { setHealth(prev => ({ ...prev, connection: 'PASS' })); report('Metadata received', 'duration=' + video.duration + ' · dimensions=' + video.videoWidth + '×' + video.videoHeight); },
       canplay: () => report('Player can start playback'),
-      playing: () => { setHealth(prev => ({ ...prev, connection: 'PASS', firstFrame: 'PASS', playingCount: prev.playingCount + 1, stability: prev.bufferingCount > 0 ? 'WARNING' : 'PASS' })); report('PLAYING — video frames are being presented'); },
-      waiting: () => { setHealth(prev => ({ ...prev, bufferingCount: prev.bufferingCount + 1, stability: 'WARNING' })); report('BUFFERING — waiting for media data', 'Playback buffer is temporarily empty; check buffer depth and transfer speed.'); },
+      playing: () => {
+        const now = performance.now(), t = telemetryRef.current;
+        if (t.lastState === 'buffering' && t.bufferingSince) t.bufferingMs += now - t.bufferingSince;
+        if (t.firstPlayAt && t.lastState !== 'playing') t.rebufferCount += 1;
+        if (!t.firstPlayAt) { t.firstPlayAt = now; t.startupMs = now - startedAtRef.current; }
+        t.playingSince = now; t.bufferingSince = 0; t.lastState = 'playing';
+        setHealth(prev => ({ ...prev, connection: 'PASS', firstFrame: 'PASS', playingCount: prev.playingCount + 1, stability: t.rebufferCount > 0 ? 'WARNING' : 'PASS' }));
+        report('PLAYING — video frames are being presented');
+      },
+      waiting: () => {
+        const now = performance.now(), t = telemetryRef.current;
+        if (t.lastState === 'playing' && t.playingSince) t.playingMs += now - t.playingSince;
+        if (t.lastState !== 'buffering') t.bufferingSince = now;
+        t.playingSince = 0; t.lastState = 'buffering';
+        setHealth(prev => ({ ...prev, bufferingCount: prev.bufferingCount + 1, stability: 'WARNING' }));
+        report('BUFFERING — waiting for media data', 'Playback buffer is temporarily empty; check buffer depth and transfer speed.');
+      },
       stalled: () => { setHealth(prev => ({ ...prev, stallCount: prev.stallCount + 1, stability: 'WARNING' })); report('NETWORK STALLED — browser is waiting for data', 'Possible upstream/network delay; compare with transfer speed and buffer metrics.'); },
       suspend: () => log('Browser suspended loading'),
       emptied: () => log('Media element emptied'),
@@ -203,7 +228,7 @@ export default function LiveDiagnostic() {
   const copyDiagnostics = () => {
     const report = {
       channel: selected ? { name: selected.name, stream_id: selected.stream_id, category: selected.category_name || selected.category_id } : null,
-      mode, status, metrics, health, events,
+      mode, status, metrics, health, telemetry, events,
       browser: navigator.userAgent,
       timestamp: new Date().toISOString()
     };
@@ -253,11 +278,25 @@ export default function LiveDiagnostic() {
           <div className="lab-metrics">
             {Object.entries(metrics).map(([key, value]) => <div key={key}><small>{key.replace(/[A-Z]/g, x => ' ' + x).toUpperCase()}</small><strong>{value}</strong></div>)}
           </div>
+          <div className="lab-event-title">Session performance <span>Live measurements</span></div>
+          <div className="lab-health-grid">
+            <div><small>STARTUP TIME</small><strong>{telemetry.startup}</strong></div>
+            <div><small>PLAYBACK RATIO</small><strong>{telemetry.playRatio}</strong></div>
+            <div><small>BUFFER AHEAD</small><strong>{telemetry.bufferAhead}</strong></div>
+            <div><small>REBUFFER EVENTS</small><strong>{telemetry.rebuffering}</strong></div>
+            <div><small>PLAYING TIME</small><strong>{telemetry.playingTime}</strong></div>
+            <div><small>BUFFERING TIME</small><strong>{telemetry.bufferingTime}</strong></div>
+            <div><small>NETWORK TYPE</small><strong>{telemetry.network}</strong></div>
+            <div><small>DOWNLINK / RTT</small><strong>{telemetry.downlink} / {telemetry.rtt}</strong></div>
+            <div><small>DATA SAVER</small><strong>{telemetry.saveData}</strong></div>
+            <div><small>LOAD TEST</small><strong>{telemetry.loadTest}</strong></div>
+          </div>
+          <div className="lab-event-title">Automatic checks <span>Single-viewer session</span></div>
           <div className="lab-health-grid"><div><small>STAGE 1 · CONNECTION</small><strong>{health.connection}</strong></div><div><small>STAGE 2 · FIRST FRAME</small><strong>{health.firstFrame}</strong></div><div><small>STAGE 3 · STABILITY</small><strong>{health.stability}</strong></div><div><small>PLAY / BUFFER / STALL</small><strong>{health.playingCount} / {health.bufferingCount} / {health.stallCount}</strong></div></div>
           {health.error && <div className="lab-error">Failure reason: {health.error}</div>}
           <div className="lab-event-title">Event timeline <span>{events.length} events</span></div>
           <div className="lab-event-list">{events.map((event, i) => <div className="lab-event" key={i}><time>{event.time}</time><strong>{event.message}</strong>{event.detail && <small>{event.detail}</small>}</div>)}{!events.length && <div className="lab-empty">Player events will appear here.</div>}</div>
-          <p className="lab-note">Automatic staged checks: connection → first decoded playback → continuity. Buffering is a warning until it crosses the session threshold. Reports omit provider credentials and raw upstream stream URLs.</p>
+          <p className="lab-note">Session metrics describe this browser only. One viewer validates playback quality, not multi-viewer capacity. Network API fields may be unavailable on some browsers. Reports omit provider credentials and raw upstream stream URLs.</p>
         </div>
       </section>
       <footer className="lab-footer">Separate test page · Main JOKSTREAM pages are unchanged</footer>
