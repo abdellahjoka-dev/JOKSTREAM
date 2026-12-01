@@ -223,6 +223,12 @@ export default function LiveDiagnostic() {
       player.on(mpegts.Events.LOADING_COMPLETE, () => {
         if (disposed || generation !== playerGeneration) return;
         report('STREAM ENDED / CONNECTION CLOSED');
+        if (recoveryPending) {
+          recoveryPending = false;
+          recoveryFailures += 1;
+          if (recoveryWatchdog) window.clearTimeout(recoveryWatchdog);
+          recoveryWatchdog = null;
+        }
         scheduleAutoRecovery('Live stream loading completed unexpectedly');
       });
       try {
@@ -249,7 +255,7 @@ export default function LiveDiagnostic() {
     const scheduleAutoRecovery = (reason, immediate = false) => {
       recoveryNeeded = true;
       lastRecoveryReason = String(reason || 'Stream interrupted').slice(0, 300);
-      if (disposed || mode === 'hls' || recoveryTimer || recoveryExhausted) return;
+      if (disposed || mode === 'hls' || recoveryTimer || recoveryExhausted || (recoveryPending && recoveryWatchdog)) return;
       if (!navigator.onLine) {
         setRecoveryStats({ state: 'WAITING_FOR_NETWORK', attempts: recoveryAttemptsTotal, successes: recoverySuccesses, failures: recoveryFailures, lastReason: lastRecoveryReason });
         report('SMART RECOVERY WAITING FOR INTERNET', 'The device is offline. Recovery will resume when the browser reports that it is online.');
@@ -272,6 +278,11 @@ export default function LiveDiagnostic() {
         recoveryTimer = null;
         if (disposed || !recoveryNeeded) return;
         if (!navigator.onLine) {
+          if (recoveryPending) {
+            recoveryPending = false;
+            consecutiveRecoveryAttempts = Math.max(0, consecutiveRecoveryAttempts - 1);
+            recoveryAttemptsTotal = Math.max(0, recoveryAttemptsTotal - 1);
+          }
           setRecoveryStats({ state: 'WAITING_FOR_NETWORK', attempts: recoveryAttemptsTotal, successes: recoverySuccesses, failures: recoveryFailures, lastReason: lastRecoveryReason });
           return;
         }
@@ -287,8 +298,15 @@ export default function LiveDiagnostic() {
     };
     const onNetworkOffline = () => {
       recoveryNeeded = true;
-      if (recoveryTimer) window.clearTimeout(recoveryTimer);
-      recoveryTimer = null;
+      if (recoveryTimer) {
+        window.clearTimeout(recoveryTimer);
+        recoveryTimer = null;
+        if (recoveryPending) {
+          recoveryPending = false;
+          consecutiveRecoveryAttempts = Math.max(0, consecutiveRecoveryAttempts - 1);
+          recoveryAttemptsTotal = Math.max(0, recoveryAttemptsTotal - 1);
+        }
+      }
       setRecoveryStats({ state: 'WAITING_FOR_NETWORK', attempts: recoveryAttemptsTotal, successes: recoverySuccesses, failures: recoveryFailures, lastReason: 'Browser offline event' });
       log('NETWORK OFFLINE', 'Automatic recovery is paused until connectivity returns.');
     };
