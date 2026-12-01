@@ -177,7 +177,9 @@ Proceed to a separate test in a location with weaker mobile signal / less reliab
 
 ## Stage 3A — bounded client-side Smart Recovery (implementation added; deployment/test pending)
 
-Commit: `3a9e0eccc0758866939ac15401bf7cfd0d2093e1`  
+Initial implementation: `3a9e0eccc0758866939ac15401bf7cfd0d2093e1`  
+Offline/duplicate-retry hardening: `2461fa074b2048f02611be6727d44e9820dfff4f`  
+Documentation commit: `e9cd69c5206582c456aa836cc9df37a387f23efc`  
 File: `src/LiveDiagnostic.jsx`
 
 The isolated MPEG-TS/AAC player now has a client-side recovery controller in addition to the relay's bounded upstream reconnects:
