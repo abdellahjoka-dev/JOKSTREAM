@@ -71,3 +71,17 @@ button{cursor:pointer}
 .lab-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .lab-health-grid>div{min-height:58px}
 .lab-health-grid strong{font-variant-numeric:tabular-nums}
+
+
+.lab-assessment{border:1px solid #49401f;background:#0b0c09;border-radius:10px;padding:13px;margin:0 0 8px}
+.lab-assessment>div{display:grid;gap:5px}
+.lab-assessment small{font-size:9px;letter-spacing:1px;color:#b9a65d;font-weight:800}
+.lab-assessment strong{font-size:15px;color:#f1d36b}
+.lab-assessment p{font-size:11px;line-height:1.5;color:#aaa493;margin:7px 0 0}
+.lab-assessment.good{border-color:#326b4a}
+.lab-assessment.good strong{color:#7ee0a4}
+.lab-assessment.check{border-color:#80651d}
+.lab-assessment.check strong{color:#f0c95a}
+.lab-assessment.fail{border-color:#743a35}
+.lab-assessment.fail strong{color:#ff9b8e}
+@media(max-width:520px){.lab-assessment strong{font-size:13px}}
