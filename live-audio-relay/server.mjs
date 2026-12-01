@@ -7,7 +7,8 @@ const PORT = Number(process.env.PORT || 10000);
 const UPSTREAM = 'https://jokstream-api.abdonarjah.workers.dev';
 const ALLOWED_ORIGINS = new Set([
   'https://jokstream-site.onrender.com',
-  'https://jokstream-live-lab.onrender.com'
+  'https://jokstream-live-lab.onrender.com',
+  'https://jokstream-player-lab.onrender.com'
 ]);
 const MAX_STREAMS = 4;
 let activeStreams = 0;
@@ -106,8 +107,6 @@ const server = http.createServer(async (req, res) => {
       'X-Content-Type-Options': 'nosniff'
     });
     child.stdout.pipe(res);
-    // Client disconnects intentionally abort the upstream fetch. Catch the
-    // resulting AbortError so it cannot crash/restart the entire relay process.
     const upstreamStream = Readable.fromWeb(upstream.body);
     pipeline(upstreamStream, child.stdin).catch(error => {
       if (!controller.signal.aborted && error?.code !== 'EPIPE') {
