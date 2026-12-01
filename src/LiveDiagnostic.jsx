@@ -12,7 +12,7 @@ export default function LiveDiagnostic() {
   const hlsRef = useRef(null);
   const startedAtRef = useRef(0);
   const telemetryRef = useRef({ firstPlayAt: 0, playingSince: 0, bufferingSince: 0, playingMs: 0, bufferingMs: 0, rebufferCount: 0, startupMs: null, lastState: 'idle', bufferSamples: 0, bufferSum: 0, bufferMin: null, bufferMax: 0, lowBufferSamples: 0, recoveryCount: 0, recoverySumMs: 0, recoveryMaxMs: 0, lastRecoveryMs: null });
-  const [telemetry, setTelemetry] = useState({ startup: '—', playRatio: '—', bufferAhead: '—', bufferMin: '—', bufferMax: '—', bufferAvg: '—', lowBufferSamples: 0, rebuffering: 0, bufferingTime: '0s', playingTime: '0s', recoveryAvg: '—', recoveryMax: '—', lastRecovery: '—', network: 'Unknown', downlink: '—', rtt: '—', saveData: 'Unknown', session: '0s', loadTest: 'NOT RUN · 1 viewer' });
+  const [telemetry, setTelemetry] = useState({ startup: '—', playRatio: '—', bufferAhead: '—', bufferMin: '—', bufferMax: '—', bufferAvg: '—', lowBufferSamples: 0, rebuffering: 0, bufferingTime: '0s', playingTime: '0s', recoveryAvg: '—', recoveryMax: '—', lastRecovery: '—', network: 'Unknown', downlink: '—', rtt: '—', saveData: 'Unknown', session: '0s', loadTest: 'NOT RUN · viewer count not verified' });
   const [channels, setChannels] = useState([]);
   const [categories, setCategories] = useState([]);
   const [page, setPage] = useState(1);
@@ -112,7 +112,7 @@ export default function LiveDiagnostic() {
     const MAX_AUTO_RECOVERIES = 5;
     setRecoveryStats({ state: 'IDLE', attempts: 0, successes: 0, failures: 0, lastReason: '—' });
     const net = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-    setTelemetry({ startup: '—', playRatio: '—', bufferAhead: '—', bufferMin: '—', bufferMax: '—', bufferAvg: '—', lowBufferSamples: 0, rebuffering: 0, bufferingTime: '0s', playingTime: '0s', recoveryAvg: '—', recoveryMax: '—', lastRecovery: '—', network: net?.effectiveType || 'Unknown', downlink: Number.isFinite(net?.downlink) ? net.downlink + ' Mbps' : '—', rtt: Number.isFinite(net?.rtt) ? net.rtt + ' ms' : '—', saveData: net?.saveData ? 'ON' : net ? 'OFF' : 'Unavailable', session: '0s', loadTest: 'NOT RUN · 1 viewer' });
+    setTelemetry({ startup: '—', playRatio: '—', bufferAhead: '—', bufferMin: '—', bufferMax: '—', bufferAvg: '—', lowBufferSamples: 0, rebuffering: 0, bufferingTime: '0s', playingTime: '0s', recoveryAvg: '—', recoveryMax: '—', lastRecovery: '—', network: net?.effectiveType || 'Unknown', downlink: Number.isFinite(net?.downlink) ? net.downlink + ' Mbps' : '—', rtt: Number.isFinite(net?.rtt) ? net.rtt + ' ms' : '—', saveData: net?.saveData ? 'ON' : net ? 'OFF' : 'Unavailable', session: '0s', loadTest: 'NOT RUN · viewer count not verified' });
     setEvents([]);
     setHealth({ connection: 'TESTING', firstFrame: 'WAITING', stability: 'TESTING', playingCount: 0, bufferingCount: 0, stallCount: 0, error: '' });
     setMetrics({ videoCodec: '—', audioCodec: '—', speed: '—', readyState: '0', networkState: '0', elapsed: '0s' });
@@ -458,7 +458,8 @@ export default function LiveDiagnostic() {
   const copyDiagnostics = async () => {
     const assessment = getSessionAssessment();
     const report = {
-      testPurpose: 'Normal-connection baseline test. Do not deliberately weaken the network in this run.',
+      testPurpose: 'Smart Recovery validation. Record whether this run is one-viewer or a shared multi-viewer test separately.',
+      reportScope: 'This report covers this browser/device only. Other viewers must share their own report; no remote device telemetry is collected automatically.',
       assessment,
       channel: selected ? { name: selected.name, stream_id: selected.stream_id, category: selected.category_name || selected.category_id } : null,
       mode, status, metrics, health, telemetry, networkIntelligence, recovery: recoveryStats, events,
