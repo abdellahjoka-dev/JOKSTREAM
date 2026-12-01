@@ -9,6 +9,7 @@ const ALLOWED_ORIGINS = new Set([
   process.env.ALLOWED_ORIGIN || 'https://jokstream-live-isolated-lab.onrender.com'
 ]);
 const MAX_STREAMS = 3;
+const MAX_RECONNECTS = 6;
 let activeStreams = 0;
 
 function cors(req, res) {
@@ -21,12 +22,14 @@ function cors(req, res) {
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
 }
 
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
 const server = http.createServer(async (req, res) => {
   cors(req, res);
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   if (req.url === '/health' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({ ok: true, service: 'JOKSTREAM isolated AAC test relay', upstream: new URL(UPSTREAM).host, ffmpeg: true, activeStreams, maxStreams: MAX_STREAMS }));
+    return res.end(JSON.stringify({ ok: true, service: 'JOKSTREAM isolated AAC test relay', upstream: new URL(UPSTREAM).host, ffmpeg: true, activeStreams, maxStreams: MAX_STREAMS, reconnects: MAX_RECONNECTS }));
   }
   if (req.method !== 'GET' || !ALLOWED_ORIGINS.has(req.headers.origin)) {
     res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Forbidden');
@@ -37,88 +40,130 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(503, { 'Retry-After': '5', 'Content-Type': 'text/plain' }); return res.end('Isolated AAC relay is at its test concurrency limit');
   }
 
-  console.log('[isolated-relay] incoming stream request', { id: match[1], origin: req.headers.origin, activeStreams });
+  const id = match[1];
+  console.log('[isolated-relay] incoming stream request', { id, origin: req.headers.origin, activeStreams });
   activeStreams++;
+  let closed = false;
+  let child = null;
+  let controller = null;
   let released = false;
-  let child;
-  const controller = new AbortController();
   const release = () => {
     if (released) return;
     released = true;
+    closed = true;
     activeStreams = Math.max(0, activeStreams - 1);
-    controller.abort();
-    if (child && child.exitCode === null) child.kill('SIGTERM');
+    if (controller) controller.abort();
+    if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
   };
   res.on('close', () => { if (!res.writableEnded) release(); });
   req.on('aborted', release);
 
+  let reconnects = 0;
+  let attempt = 0;
+  let totalOutputBytes = 0;
   try {
-    const upstream = await fetch(UPSTREAM + '/stream/live/' + match[1] + '.ts', {
-      headers: { Accept: '*/*' },
-      signal: controller.signal
-    });
-    console.log('[isolated-relay] upstream response', { id: match[1], status: upstream.status, contentType: upstream.headers.get('content-type') || '' });
-    if (!upstream.ok || !upstream.body) {
-      const detail = upstream.status + ' ' + upstream.statusText;
-      res.writeHead(upstream.status || 502, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
-      res.end('Isolated upstream stream unavailable: ' + detail);
-      release();
-      return;
+    while (!closed && !res.destroyed && reconnects <= MAX_RECONNECTS) {
+      attempt++;
+      controller = new AbortController();
+      let upstream;
+      try {
+        upstream = await fetch(UPSTREAM + '/stream/live/' + id + '.ts', {
+          headers: { Accept: '*/*' },
+          signal: controller.signal
+        });
+      } catch (error) {
+        if (closed) break;
+        console.error('[isolated-relay] upstream fetch failed', { id, attempt, error: error?.message || String(error) });
+        reconnects++;
+        if (reconnects > MAX_RECONNECTS) break;
+        await sleep(Math.min(1000 * reconnects, 5000));
+        continue;
+      }
+
+      console.log('[isolated-relay] upstream response', { id, attempt, status: upstream.status, contentType: upstream.headers.get('content-type') || '' });
+      if (!upstream.ok || !upstream.body) {
+        try { await upstream.body?.cancel(); } catch {}
+        if (closed) break;
+        reconnects++;
+        if (reconnects > MAX_RECONNECTS) break;
+        await sleep(Math.min(1000 * reconnects, 5000));
+        continue;
+      }
+
+      child = spawn('ffmpeg', [
+        '-hide_banner', '-loglevel', 'warning',
+        '-fflags', '+discardcorrupt',
+        '-i', 'pipe:0',
+        '-map', '0:v:0?', '-map', '0:a:0?',
+        '-c:v', 'copy',
+        '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-ar', '48000',
+        '-mpegts_flags', '+resend_headers',
+        '-muxdelay', '0', '-muxpreload', '0',
+        '-f', 'mpegts', 'pipe:1'
+      ], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+      let stderr = '';
+      let attemptOutputBytes = 0;
+      let upstreamEnded = false;
+      let upstreamError = '';
+      child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-1800); });
+      child.stdout.on('data', chunk => { attemptOutputBytes += chunk.length; totalOutputBytes += chunk.length; });
+      child.stdin.on('error', error => {
+        if (!controller.signal.aborted && error?.code !== 'EPIPE') console.error('[isolated-relay] ffmpeg input error', { id, attempt, error: error?.message || error });
+      });
+      child.stdout.on('error', error => {
+        if (!res.destroyed && error?.code !== 'EPIPE') console.error('[isolated-relay] ffmpeg output error', { id, attempt, error: error?.message || error });
+      });
+      child.on('error', error => {
+        console.error('[isolated-relay] ffmpeg process error', { id, attempt, error: error?.message || String(error) });
+      });
+
+      if (!res.headersSent) {
+        res.writeHead(200, {
+          'Content-Type': 'video/mp2t',
+          'Cache-Control': 'no-store, no-transform',
+          'X-Content-Type-Options': 'nosniff'
+        });
+      }
+      child.stdout.pipe(res, { end: false });
+      const inputPipeline = pipeline(Readable.fromWeb(upstream.body), child.stdin)
+        .then(() => { upstreamEnded = true; console.warn('[isolated-relay] upstream ended', { id, attempt }); })
+        .catch(error => {
+          upstreamError = error?.message || String(error);
+          if (!controller.signal.aborted && error?.code !== 'EPIPE') console.error('[isolated-relay] upstream pipeline failed', { id, attempt, code: error?.code || '', error: upstreamError });
+        });
+
+      const result = await new Promise(resolve => {
+        child.once('close', (code, signal) => resolve({ code, signal }));
+      });
+      controller.abort();
+      await Promise.race([inputPipeline, sleep(300)]);
+      child.stdout.unpipe(res);
+      child = null;
+      controller = null;
+      console.warn('[isolated-relay] ffmpeg session ended', {
+        id, attempt, code: result.code, signal: result.signal || '', upstreamEnded,
+        upstreamError, outputBytes: attemptOutputBytes, totalOutputBytes, stderr
+      });
+
+      if (closed || res.destroyed) break;
+      reconnects++;
+      if (reconnects > MAX_RECONNECTS) break;
+      console.warn('[isolated-relay] reconnect scheduled', { id, reconnect: reconnects, maxReconnects: MAX_RECONNECTS });
+      await sleep(Math.min(1000 * reconnects, 5000));
     }
 
-    child = spawn('ffmpeg', [
-      '-hide_banner', '-loglevel', 'error',
-      '-fflags', '+discardcorrupt',
-      '-i', 'pipe:0',
-      '-map', '0:v:0?', '-map', '0:a:0?',
-      '-c:v', 'copy',
-      '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-ar', '48000',
-      '-mpegts_flags', '+resend_headers',
-      '-muxdelay', '0', '-muxpreload', '0',
-      '-f', 'mpegts', 'pipe:1'
-    ], { stdio: ['pipe', 'pipe', 'pipe'] });
-
-    let stderr = '';
-    let outputBytes = 0;
-    child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-1800); });
-    child.stdout.on('data', chunk => { outputBytes += chunk.length; });
-    child.stdin.on('error', error => {
-      if (!controller.signal.aborted && error?.code !== 'EPIPE') console.error('[isolated-relay] ffmpeg input error', error?.message || error);
-    });
-    child.stdout.on('error', error => {
-      if (!res.destroyed && error?.code !== 'EPIPE') console.error('[isolated-relay] ffmpeg output error', error?.message || error);
-    });
-    child.on('error', error => {
-      console.error('[isolated-relay] ffmpeg process error', { id: match[1], error: error?.message || String(error) });
-      if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'text/plain' }); res.end('FFmpeg start failed'); }
-      release();
-    });
-    child.on('close', code => {
-      console.log('[isolated-relay] ffmpeg closed', { id: match[1], code, outputBytes, stderr });
-      if (code !== 0 && !res.writableEnded) {
-        if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain' });
-        res.end();
-      }
-      release();
-    });
-
-    res.writeHead(200, {
-      'Content-Type': 'video/mp2t',
-      'Cache-Control': 'no-store, no-transform',
-      'X-Content-Type-Options': 'nosniff'
-    });
-    child.stdout.pipe(res);
-    const upstreamStream = Readable.fromWeb(upstream.body);
-    pipeline(upstreamStream, child.stdin).catch(error => {
-      if (!controller.signal.aborted && error?.code !== 'EPIPE') {
-        console.error('[isolated-relay] upstream pipeline failed', { id: match[1], error: error?.message || String(error) });
-        if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain' });
-        if (!res.destroyed && !res.writableEnded) res.end();
-      }
-    });
+    if (!res.destroyed && !res.writableEnded) {
+      if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+      if (totalOutputBytes === 0) res.end('AAC relay could not establish a stable upstream stream');
+      else res.end();
+    }
+    if (reconnects > MAX_RECONNECTS) console.error('[isolated-relay] reconnect limit reached', { id, attempts: attempt, totalOutputBytes });
   } catch (error) {
-    console.error('[isolated-relay] request failed', { id: match[1], error: error?.message || String(error) });
+    console.error('[isolated-relay] request failed', { id, error: error?.message || String(error) });
     if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'text/plain' }); res.end('Isolated AAC relay error'); }
+    else if (!res.destroyed && !res.writableEnded) res.end();
+  } finally {
     release();
   }
 });
