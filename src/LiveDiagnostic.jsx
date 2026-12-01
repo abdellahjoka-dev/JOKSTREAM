@@ -11,8 +11,8 @@ export default function LiveDiagnostic() {
   const engineRef = useRef(null);
   const hlsRef = useRef(null);
   const startedAtRef = useRef(0);
-  const telemetryRef = useRef({ firstPlayAt: 0, playingSince: 0, bufferingSince: 0, playingMs: 0, bufferingMs: 0, rebufferCount: 0, startupMs: null, lastState: 'idle' });
-  const [telemetry, setTelemetry] = useState({ startup: '—', playRatio: '—', bufferAhead: '—', rebuffering: 0, bufferingTime: '0s', playingTime: '0s', network: 'Unknown', downlink: '—', rtt: '—', saveData: 'Unknown', session: '0s', loadTest: 'NOT RUN · 1 viewer' });
+  const telemetryRef = useRef({ firstPlayAt: 0, playingSince: 0, bufferingSince: 0, playingMs: 0, bufferingMs: 0, rebufferCount: 0, startupMs: null, lastState: 'idle', bufferSamples: 0, bufferSum: 0, bufferMin: null, bufferMax: 0, lowBufferSamples: 0, recoveryCount: 0, recoverySumMs: 0, recoveryMaxMs: 0, lastRecoveryMs: null });
+  const [telemetry, setTelemetry] = useState({ startup: '—', playRatio: '—', bufferAhead: '—', bufferMin: '—', bufferMax: '—', bufferAvg: '—', lowBufferSamples: 0, rebuffering: 0, bufferingTime: '0s', playingTime: '0s', recoveryAvg: '—', recoveryMax: '—', lastRecovery: '—', network: 'Unknown', downlink: '—', rtt: '—', saveData: 'Unknown', session: '0s', loadTest: 'NOT RUN · 1 viewer' });
   const [channels, setChannels] = useState([]);
   const [categories, setCategories] = useState([]);
   const [page, setPage] = useState(1);
@@ -87,9 +87,9 @@ export default function LiveDiagnostic() {
     if (!video || !selected?.stream_id) return undefined;
     let disposed = false;
     startedAtRef.current = performance.now();
-    telemetryRef.current = { firstPlayAt: 0, playingSince: 0, bufferingSince: 0, playingMs: 0, bufferingMs: 0, rebufferCount: 0, startupMs: null, lastState: 'loading' };
+    telemetryRef.current = { firstPlayAt: 0, playingSince: 0, bufferingSince: 0, playingMs: 0, bufferingMs: 0, rebufferCount: 0, startupMs: null, lastState: 'loading', bufferSamples: 0, bufferSum: 0, bufferMin: null, bufferMax: 0, lowBufferSamples: 0, recoveryCount: 0, recoverySumMs: 0, recoveryMaxMs: 0, lastRecoveryMs: null };
     const net = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-    setTelemetry({ startup: '—', playRatio: '—', bufferAhead: '—', rebuffering: 0, bufferingTime: '0s', playingTime: '0s', network: net?.effectiveType || 'Unknown', downlink: Number.isFinite(net?.downlink) ? net.downlink + ' Mbps' : '—', rtt: Number.isFinite(net?.rtt) ? net.rtt + ' ms' : '—', saveData: net?.saveData ? 'ON' : net ? 'OFF' : 'Unavailable', session: '0s', loadTest: 'NOT RUN · 1 viewer' });
+    setTelemetry({ startup: '—', playRatio: '—', bufferAhead: '—', bufferMin: '—', bufferMax: '—', bufferAvg: '—', lowBufferSamples: 0, rebuffering: 0, bufferingTime: '0s', playingTime: '0s', recoveryAvg: '—', recoveryMax: '—', lastRecovery: '—', network: net?.effectiveType || 'Unknown', downlink: Number.isFinite(net?.downlink) ? net.downlink + ' Mbps' : '—', rtt: Number.isFinite(net?.rtt) ? net.rtt + ' ms' : '—', saveData: net?.saveData ? 'ON' : net ? 'OFF' : 'Unavailable', session: '0s', loadTest: 'NOT RUN · 1 viewer' });
     setEvents([]);
     setHealth({ connection: 'TESTING', firstFrame: 'WAITING', stability: 'TESTING', playingCount: 0, bufferingCount: 0, stallCount: 0, error: '' });
     setMetrics({ videoCodec: '—', audioCodec: '—', speed: '—', buffered: '—', readyState: '0', networkState: '0', elapsed: '0s' });
@@ -114,9 +114,15 @@ export default function LiveDiagnostic() {
         if (video.currentTime >= video.buffered.start(i) && video.currentTime <= video.buffered.end(i)) { ahead = video.buffered.end(i) - video.currentTime; break; }
       }
       const elapsed = Math.max(1, now - startedAtRef.current);
+      t.bufferSamples += 1;
+      t.bufferSum += ahead;
+      t.bufferMin = t.bufferMin == null ? ahead : Math.min(t.bufferMin, ahead);
+      t.bufferMax = Math.max(t.bufferMax, ahead);
+      if (ahead < 2) t.lowBufferSamples += 1;
       const totalBuffer = t.bufferingMs + (t.lastState === 'buffering' && t.bufferingSince ? now - t.bufferingSince : 0);
+      const recoveryAvg = t.recoveryCount ? t.recoverySumMs / t.recoveryCount : null;
       setMetrics(prev => ({ ...prev, readyState: String(video.readyState), networkState: String(video.networkState), elapsed: Math.round(elapsed / 1000) + 's' }));
-      setTelemetry(prev => ({ ...prev, startup: t.startupMs == null ? 'Waiting' : (t.startupMs / 1000).toFixed(1) + 's', playRatio: t.firstPlayAt ? Math.min(100, Math.round((t.playingMs / elapsed) * 100)) + '%' : 'Not started', bufferAhead: ahead.toFixed(1) + 's', rebuffering: t.rebufferCount, bufferingTime: Math.round(totalBuffer / 1000) + 's', playingTime: Math.round(t.playingMs / 1000) + 's', session: Math.round(elapsed / 1000) + 's' }));
+      setTelemetry(prev => ({ ...prev, startup: t.startupMs == null ? 'Waiting' : (t.startupMs / 1000).toFixed(1) + 's', playRatio: t.firstPlayAt ? Math.min(100, Math.round((t.playingMs / elapsed) * 100)) + '%' : 'Not started', bufferAhead: ahead.toFixed(1) + 's', bufferMin: t.bufferMin == null ? '—' : t.bufferMin.toFixed(1) + 's', bufferMax: t.bufferMax.toFixed(1) + 's', bufferAvg: (t.bufferSum / Math.max(1, t.bufferSamples)).toFixed(1) + 's', lowBufferSamples: t.lowBufferSamples, rebuffering: t.rebufferCount, bufferingTime: Math.round(totalBuffer / 1000) + 's', playingTime: Math.round(t.playingMs / 1000) + 's', recoveryAvg: recoveryAvg == null ? '—' : (recoveryAvg / 1000).toFixed(1) + 's', recoveryMax: t.recoveryCount ? (t.recoveryMaxMs / 1000).toFixed(1) + 's' : '—', lastRecovery: t.lastRecoveryMs == null ? '—' : (t.lastRecoveryMs / 1000).toFixed(1) + 's', session: Math.round(elapsed / 1000) + 's' }));
     };
     const listeners = {
       loadstart: () => { setHealth(prev => ({ ...prev, connection: 'REQUEST STARTED' })); report('Browser started loading stream'); },
@@ -124,8 +130,13 @@ export default function LiveDiagnostic() {
       canplay: () => report('Player can start playback'),
       playing: () => {
         const now = performance.now(), t = telemetryRef.current;
-        if (t.lastState === 'buffering' && t.bufferingSince) t.bufferingMs += now - t.bufferingSince;
-        if (t.firstPlayAt && t.lastState !== 'playing') t.rebufferCount += 1;
+        const wasRebuffering = Boolean(t.firstPlayAt && t.lastState === 'buffering' && t.bufferingSince);
+        if (t.lastState === 'buffering' && t.bufferingSince) {
+          const recoveredMs = now - t.bufferingSince;
+          t.bufferingMs += recoveredMs;
+          if (wasRebuffering) { t.recoveryCount += 1; t.recoverySumMs += recoveredMs; t.recoveryMaxMs = Math.max(t.recoveryMaxMs, recoveredMs); t.lastRecoveryMs = recoveredMs; }
+        }
+        if (wasRebuffering) t.rebufferCount += 1;
         if (!t.firstPlayAt) { t.firstPlayAt = now; t.startupMs = now - startedAtRef.current; }
         t.playingSince = now; t.bufferingSince = 0; t.lastState = 'playing';
         setHealth(prev => ({ ...prev, connection: 'PASS', firstFrame: 'PASS', playingCount: prev.playingCount + 1, stability: t.rebufferCount > 0 ? 'WARNING' : 'PASS' }));
@@ -280,10 +291,14 @@ export default function LiveDiagnostic() {
           <div className="lab-health-grid">
             <div><small>STARTUP TIME</small><strong>{telemetry.startup}</strong></div>
             <div><small>PLAYBACK RATIO</small><strong>{telemetry.playRatio}</strong></div>
-            <div><small>BUFFER AHEAD</small><strong>{telemetry.bufferAhead}</strong></div>
+            <div><small>BUFFER AHEAD · CURRENT</small><strong>{telemetry.bufferAhead}</strong></div>
+            <div><small>BUFFER AHEAD · MIN / AVG / MAX</small><strong>{telemetry.bufferMin} / {telemetry.bufferAvg} / {telemetry.bufferMax}</strong></div>
+            <div><small>LOW BUFFER SAMPLES · UNDER 2S</small><strong>{telemetry.lowBufferSamples}</strong></div>
             <div><small>REBUFFER EVENTS</small><strong>{telemetry.rebuffering}</strong></div>
             <div><small>PLAYING TIME</small><strong>{telemetry.playingTime}</strong></div>
             <div><small>BUFFERING TIME</small><strong>{telemetry.bufferingTime}</strong></div>
+            <div><small>RECOVERY AVG / MAX</small><strong>{telemetry.recoveryAvg} / {telemetry.recoveryMax}</strong></div>
+            <div><small>LAST RECOVERY</small><strong>{telemetry.lastRecovery}</strong></div>
             <div><small>NETWORK TYPE</small><strong>{telemetry.network}</strong></div>
             <div><small>DOWNLINK / RTT</small><strong>{telemetry.downlink} / {telemetry.rtt}</strong></div>
             <div><small>DATA SAVER</small><strong>{telemetry.saveData}</strong></div>
