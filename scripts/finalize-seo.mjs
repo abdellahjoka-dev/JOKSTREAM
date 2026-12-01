@@ -13,7 +13,7 @@ for(const item of data.items||[]){
  const type=item.type==='tv'?'TVSeries':'Movie';
  const schema={'@context':'https://schema.org','@type':type,'name':item.name,'description':item.description,'image':image||undefined,'datePublished':item.year||undefined,'url':canonical,'inLanguage':'en'};
  const staticBody='<main id="seo-static-content" style="max-width:900px;margin:48px auto;padding:24px;color:#f5f2e9;background:#080909;font-family:Arial,sans-serif"><p style="color:#e7bd58">JOKSTREAM · '+(item.type==='tv'?'SERIES':'MOVIE')+'</p><h1>'+esc(item.name)+'</h1><p>'+desc+'</p><p>'+(item.year?'Release year: '+esc(item.year)+' · ':'')+'Available catalogue title on JOKSTREAM.</p><p><a href="'+canonical+'" style="color:#e7bd58">Open title on JOKSTREAM</a></p></main>';
- let html=base.replace('<html lang="en">','<html lang="en"><head><base href="/" />')
+ let html=base.replace('<head>','<head><base href="/" />')
  .replace(/<title>[\s\S]*?<\/title>/,'<title>'+title+'</title>')
  .replace(/<meta name="description"[^>]*>/,'<meta name="description" content="'+desc+'" />')
  .replace(/<link rel="canonical"[^>]*>/,'<link rel="canonical" href="'+canonical+'" />')
