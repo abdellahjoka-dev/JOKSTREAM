@@ -27,7 +27,7 @@ export default function LiveDiagnostic() {
   const [status, setStatus] = useState('Choose a channel to begin.');
   const [events, setEvents] = useState([]);
   const [health, setHealth] = useState({ connection: 'WAITING', firstFrame: 'WAITING', stability: 'WAITING', playingCount: 0, bufferingCount: 0, stallCount: 0, error: '' });
-  const [metrics, setMetrics] = useState({ videoCodec: '—', audioCodec: '—', speed: '—', buffered: '—', readyState: '—', networkState: '—', elapsed: '—' });
+  const [metrics, setMetrics] = useState({ videoCodec: '—', audioCodec: '—', speed: '—', readyState: '—', networkState: '—', elapsed: '—' });
 
   const log = useCallback((message, detail = '') => {
     const time = new Date().toLocaleTimeString();
@@ -117,7 +117,7 @@ export default function LiveDiagnostic() {
       }
       const elapsed = Math.max(1, now - startedAtRef.current);
       const totalBuffer = t.bufferingMs + (t.lastState === 'buffering' && t.bufferingSince ? now - t.bufferingSince : 0);
-      setMetrics(prev => ({ ...prev, buffered: ranges.length ? ranges.join(', ') : '0s', readyState: String(video.readyState), networkState: String(video.networkState), elapsed: Math.round(elapsed / 1000) + 's' }));
+      setMetrics(prev => ({ ...prev, readyState: String(video.readyState), networkState: String(video.networkState), elapsed: Math.round(elapsed / 1000) + 's' }));
       setTelemetry(prev => ({ ...prev, startup: t.startupMs == null ? 'Waiting' : (t.startupMs / 1000).toFixed(1) + 's', playRatio: t.firstPlayAt ? Math.min(100, Math.round((t.playingMs / elapsed) * 100)) + '%' : 'Not started', bufferAhead: ahead.toFixed(1) + 's', rebuffering: t.rebufferCount, bufferingTime: Math.round(totalBuffer / 1000) + 's', playingTime: Math.round(t.playingMs / 1000) + 's', session: Math.round(elapsed / 1000) + 's' }));
     };
     const listeners = {
@@ -168,7 +168,7 @@ export default function LiveDiagnostic() {
       } else {
         const player = mpegts.createPlayer(
           { type: 'mpegts', isLive: true, url },
-          { enableWorker: true, enableStashBuffer: true, stashInitialSize: 384, liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 12, liveBufferLatencyMinRemain: 2 }
+          { enableWorker: true, enableStashBuffer: true, stashInitialSize: 384, liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 24, liveBufferLatencyMinRemain: 6 }
         );
         engineRef.current = player;
         player.on(mpegts.Events.ERROR, (type, detail, info) => { const reason = [type, detail, info?.code, info?.msg].filter(Boolean).join(' / '); setHealth(prev => ({ ...prev, connection: 'FAIL', stability: 'FAIL', error: reason })); report('MPEG-TS ENGINE ERROR', reason); });
