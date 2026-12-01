@@ -271,6 +271,28 @@ function App() {
   useEffect(()=>{try{sessionStorage.setItem('jokstream_section',section);}catch{}},[section]);
   useEffect(()=>{loadHome();},[loadHome]);
   useEffect(()=>{
+    let cancelled=false;
+    const loadSmartEvents=async()=>{
+      try{
+        const data=await json('https://jokstream-events.abdonarjah.workers.dev/api/events',{signal:AbortSignal.timeout(15000),cache:'no-store'});
+        if(!data.ok||!Array.isArray(data.events))throw new Error('Smart Events unavailable');
+        const now=Date.now();
+        const verified=data.events.filter(event=>{
+          const channel=event.channel;
+          const starts=Date.parse(event.date||'');
+          return channel&&channel.id&&channel.name&&Number(event.channelMatchScore)>=94&&
+            event.state!=='post'&&Number.isFinite(starts)&&starts>=now-4*60*60*1000&&
+            starts<=now+7*24*60*60*1000;
+        }).sort((x,y)=>(x.state==='in'?0:1)-(y.state==='in'?0:1)||
+          (Number(y.priority)||0)-(Number(x.priority)||0)||String(x.date).localeCompare(String(y.date)));
+        if(!cancelled)setHeroEvents(verified.slice(0,6));
+      }catch{if(!cancelled)setHeroEvents([]);}
+    };
+    loadSmartEvents();
+    const timer=setInterval(loadSmartEvents,5*60*1000);
+    return()=>{cancelled=true;clearInterval(timer);};
+  },[]);
+  useEffect(()=>{
     if(!selected||selected.media_type!=='tv'){setSeasonDetails([]);return;}
     const available=(selected.seasons||selected.vidsrc_seasons||[]).filter(x=>Number(x.season_number??x.season??0)>0);
     const first=Number(available[0]?.season_number??available[0]?.season??1);
@@ -300,8 +322,9 @@ function App() {
   const searchResults=[...home.movies,...home.shows].filter(x=>titleOf(x).toLowerCase().includes(search.toLowerCase()));
   const heroSlides=useMemo(()=>{
     const fresh=[...home.movies,...home.shows].filter(x=>x.backdrop_path||x.poster_path).sort((a,b)=>Date.parse(b.release_date||b.first_air_date||'')-Date.parse(a.release_date||a.first_air_date||'')).slice(0,8);
-    return [...fresh.map(item=>({kind:item.media_type==='tv'?'NEW SERIES':'NEW MOVIE',title:titleOf(item),description:item.overview||'Discover the latest title available to watch on JOKSTREAM.',image:posterOf(item.backdrop_path||item.poster_path,'w1280'),item})),{kind:'LIVE BROADCAST',title:'Live moments, all in one place.',description:'Explore live channels and stay connected to the broadcasts that matter.',image:'',live:true}];
-  },[home]);
+    const verifiedEvents=heroEvents.map(event=>({kind:event.state==='in'?'LIVE EVENT':'UPCOMING EVENT',title:event.name,description:[event.league,event.status,event.channel?.name].filter(Boolean).join(' · '),image:event.artwork||event.home?.logo||event.away?.logo||'',event,channel:{id:String(event.channel.id),name:event.channel.name,categoryName:event.channel.categoryName||'Live TV'}}));
+    return [...verifiedEvents,...fresh.map(item=>({kind:item.media_type==='tv'?'NEW SERIES':'NEW MOVIE',title:titleOf(item),description:item.overview||'Discover the latest title available to watch on JOKSTREAM.',image:posterOf(item.backdrop_path||item.poster_path,'w1280'),item})),{kind:'LIVE BROADCAST',title:'Live moments, all in one place.',description:'Explore live channels and stay connected to the broadcasts that matter.',image:'',live:true}];
+  },[home,heroEvents]);
   const activeHero=heroSlides.length?heroSlides[heroIndex%heroSlides.length]:null;
   useEffect(()=>{if(heroSlides.length<2)return;const id=setInterval(()=>setHeroIndex(i=>(i+1)%heroSlides.length),6500);return()=>clearInterval(id);},[heroSlides.length]);
   return <div className="app-shell">
@@ -313,7 +336,7 @@ function App() {
     {mobileMenu&&<nav className="mobile-nav">{nav.map(([n,I])=><button key={n} onClick={()=>go(n)}><I size={18}/>{n}</button>)}</nav>}
     {player&&<main className="watch-page"><button className="back-link" onClick={()=>setPlayer(null)}><ArrowLeft size={18}/> Back to browsing</button><div className="watch-heading"><div><span className="eyebrow">NOW PLAYING</span><h1>{titleOf(player)}</h1><p>{player.media_type==='tv'?'Season '+player.season+' · Episode '+player.episode:yearOf(player)}</p></div><button className="icon-button" onClick={startFullscreen} aria-label="Fullscreen"><Maximize2/></button></div><div className="vod-stage" ref={playerWrap}><iframe title="JOKSTREAM video player" src={VIDSRC+'/embed/'+(player.media_type==='tv'?'tv/'+(player.imdb_id||player.id)+'/'+player.season+'/'+player.episode:'movie/'+(player.imdb_id||player.id))+'?autoplay=1&colour=e7bd58&ds_lang=ar,es,fr'+(player.media_type==='tv'?'&autonext=1':'')} allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/></div><ChatRoom roomKey={player.media_type==='tv'?'episode:'+String(player.tmdb_id||player.id)+':s'+player.season+':e'+player.episode:'movie:'+String(player.tmdb_id||player.id)} title={titleOf(player)+(player.media_type==='tv'?' · S'+player.season+' E'+player.episode:'')} roomKind={player.media_type==='tv'?'episode':'movie'}/>{player.media_type==='tv'&&<div className="episode-tools"><label>Season <select value={season} onChange={e=>{setSeason(Number(e.target.value));setPlayer({...player,season:Number(e.target.value),episode:1});}}>{Array.from({length:Math.max(1,Number(player.number_of_seasons||player.vidsrc_seasons?.length||5))},(_,i)=><option value={i+1}>Season {i+1}</option>)}</select></label><label>Episode <select value={episode} onChange={e=>{openAd();setEpisode(Number(e.target.value));setPlayer({...player,season,episode:Number(e.target.value)});}}>{Array.from({length:30},(_,i)=><option value={i+1}>Episode {i+1}</option>)}</select></label><p>Use the Vidsrc player controls for subtitles and playback options.</p></div>}</main>}
     {!player&&<main className="page-content">
-      {section==='Home'&&<><section className="hero hero-carousel" style={activeHero?.image?{backgroundImage:'linear-gradient(90deg,#08090bf5 0%,#08090bdc 43%,#08090b45 100%),url('+JSON.stringify(activeHero.image)+')'}:{}}><div className="hero-copy"><span className="eyebrow"><Flame size={14}/> {activeHero?.kind||'JOKSTREAM FEATURED'}</span><h1>{activeHero?.item?activeHero.title:activeHero?.live?'Live moments,':'Stories worth'}<br/><em>{activeHero?.item?'Now on JOKSTREAM.':activeHero?.live?'all in one place.':'staying in for.'}</em></h1><p>{activeHero?.description||'Discover movies, series and live broadcasts in one place.'}</p><div className="hero-actions"><button className="gold-button" onClick={()=>activeHero?.live?go('Live TV'):activeHero?.item?setSelected(activeHero.item):go('Movies')}><Play size={17} fill="currentColor"/> {activeHero?.live?'Explore Live TV':activeHero?.item?'View Details':'Explore Movies'}</button><button className="ghost-button" onClick={()=>go('Live TV')}><Radio size={17}/> Live TV</button></div><div className="hero-dots">{heroSlides.map((slide,i)=><button key={i} aria-label={'Show banner '+(i+1)} className={i===heroIndex?'active':''} onClick={()=>setHeroIndex(i)}/>)}</div></div><div className="hero-carousel-meta"><span>JOKSTREAM ORIGINAL DISCOVERY</span><strong>{String((heroIndex%Math.max(1,heroSlides.length))+1).padStart(2,'0')} / {String(Math.max(1,heroSlides.length)).padStart(2,'0')}</strong></div></section>
+      {section==='Home'&&<><section className="hero hero-carousel" style={activeHero?.image?{backgroundImage:'linear-gradient(90deg,#08090bf5 0%,#08090bdc 43%,#08090b45 100%),url('+JSON.stringify(activeHero.image)+')'}:{}}><div className="hero-copy"><span className="eyebrow"><Flame size={14}/> {activeHero?.kind||'JOKSTREAM FEATURED'}</span><h1>{activeHero?.item?activeHero.title:activeHero?.live?'Live moments,':'Stories worth'}<br/><em>{activeHero?.item?'Now on JOKSTREAM.':activeHero?.live?'all in one place.':'staying in for.'}</em></h1><p>{activeHero?.description||'Discover movies, series and live broadcasts in one place.'}</p><div className="hero-actions"><button className="gold-button" onClick={()=>activeHero?.event?playChannel(activeHero.channel):activeHero?.live?go('Live TV'):activeHero?.item?setSelected(activeHero.item):go('Movies')}><Play size={17} fill="currentColor"/> {activeHero?.event?'Open Channel':activeHero?.live?'Explore Live TV':activeHero?.item?'View Details':'Explore Movies'}</button><button className="ghost-button" onClick={()=>go('Live TV')}><Radio size={17}/> Live TV</button></div><div className="hero-dots">{heroSlides.map((slide,i)=><button key={i} aria-label={'Show banner '+(i+1)} className={i===heroIndex?'active':''} onClick={()=>setHeroIndex(i)}/>)}</div></div><div className="hero-carousel-meta"><span>JOKSTREAM ORIGINAL DISCOVERY</span><strong>{String((heroIndex%Math.max(1,heroSlides.length))+1).padStart(2,'0')} / {String(Math.max(1,heroSlides.length)).padStart(2,'0')}</strong></div></section>
         {rows.map(([name,data,target])=><section className="content-section" key={name}><div className="section-head"><div><span className="eyebrow">DISCOVER</span><h2>{name}</h2></div><button onClick={()=>go(target)}>See All</button></div><div className="poster-row">{data.slice(0,15).map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>setSelected(item)}/>)}</div></section>)}
         <section className="spotlight-strip"><div><span className="eyebrow">JOKSTREAM SPOTLIGHT</span><h2>Live moments. One destination.</h2><p>Jump into the live channel lineup.</p></div><button className="gold-button" onClick={()=>go('Live TV')}><Radio size={17}/> Open Live TV</button></section>
       </>}
