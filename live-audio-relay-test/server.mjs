@@ -64,12 +64,13 @@ const server = http.createServer(async (req, res) => {
   try {
     while (!closed && !res.destroyed && reconnects <= MAX_RECONNECTS) {
       attempt++;
-      controller = new AbortController();
+      const attemptController = new AbortController();
+      controller = attemptController;
       let upstream;
       try {
         upstream = await fetch(UPSTREAM + '/stream/live/' + id + '.ts', {
           headers: { Accept: '*/*' },
-          signal: controller.signal
+          signal: attemptController.signal
         });
       } catch (error) {
         if (closed) break;
@@ -109,7 +110,7 @@ const server = http.createServer(async (req, res) => {
       child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-1800); });
       child.stdout.on('data', chunk => { attemptOutputBytes += chunk.length; totalOutputBytes += chunk.length; });
       child.stdin.on('error', error => {
-        if (!controller.signal.aborted && error?.code !== 'EPIPE') console.error('[isolated-relay] ffmpeg input error', { id, attempt, error: error?.message || error });
+        if (!attemptController.signal.aborted && error?.code !== 'EPIPE') console.error('[isolated-relay] ffmpeg input error', { id, attempt, error: error?.message || error });
       });
       child.stdout.on('error', error => {
         if (!res.destroyed && error?.code !== 'EPIPE') console.error('[isolated-relay] ffmpeg output error', { id, attempt, error: error?.message || error });
@@ -130,17 +131,17 @@ const server = http.createServer(async (req, res) => {
         .then(() => { upstreamEnded = true; console.warn('[isolated-relay] upstream ended', { id, attempt }); })
         .catch(error => {
           upstreamError = error?.message || String(error);
-          if (!controller.signal.aborted && error?.code !== 'EPIPE') console.error('[isolated-relay] upstream pipeline failed', { id, attempt, code: error?.code || '', error: upstreamError });
+          if (!attemptController.signal.aborted && error?.code !== 'EPIPE') console.error('[isolated-relay] upstream pipeline failed', { id, attempt, code: error?.code || '', error: upstreamError });
         });
 
       const result = await new Promise(resolve => {
         child.once('close', (code, signal) => resolve({ code, signal }));
       });
-      controller.abort();
+      attemptController.abort();
       await Promise.race([inputPipeline, sleep(300)]);
       child.stdout.unpipe(res);
       child = null;
-      controller = null;
+      if (controller === attemptController) controller = null;
       console.warn('[isolated-relay] ffmpeg session ended', {
         id, attempt, code: result.code, signal: result.signal || '', upstreamEnded,
         upstreamError, outputBytes: attemptOutputBytes, totalOutputBytes, stderr
