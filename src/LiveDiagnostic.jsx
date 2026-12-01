@@ -164,9 +164,10 @@ export default function LiveDiagnostic() {
           const sessionPlayRatio = (t.playingMs / elapsed) * 100;
           const lowBufferRatio = t.lowBufferSamples / Math.max(1, t.bufferSamples);
           let sessionLevel = 'GOOD';
-          if (sessionPlayRatio < 75 || t.rebufferCount >= 15) sessionLevel = 'CRITICAL';
-          else if (sessionPlayRatio < 90 || t.rebufferCount >= 8 || lowBufferRatio >= 0.2) sessionLevel = 'WEAK';
-          else if (sessionPlayRatio < 96 || t.rebufferCount >= 3 || lowBufferRatio >= 0.1) sessionLevel = 'FAIR';
+          const sessionMature = t.bufferSamples >= 60;
+          if (sessionMature && (sessionPlayRatio < 75 || t.rebufferCount >= 15)) sessionLevel = 'CRITICAL';
+          else if (sessionMature && (sessionPlayRatio < 90 || t.rebufferCount >= 8 || lowBufferRatio >= 0.2)) sessionLevel = 'WEAK';
+          else if (sessionMature && (sessionPlayRatio < 96 || t.rebufferCount >= 3 || lowBufferRatio >= 0.1)) sessionLevel = 'FAIR';
           const severity = { WAITING: 0, GOOD: 1, FAIR: 2, WEAK: 3, CRITICAL: 4 };
           const level = severity[sessionLevel] > severity[rollingLevel] ? sessionLevel : rollingLevel;
           const advice = level === 'CRITICAL'
