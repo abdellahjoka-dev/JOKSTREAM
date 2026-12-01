@@ -242,12 +242,23 @@ Two separate device-local reports were supplied for the same beIN Sports 1 FHD c
 
 **Stage 3A verdict: PARTIAL PASS.** The bounded fatal-error recovery path succeeded once. The weak-network experience remains degraded and needs a separate resilience improvement and validation. No production service was changed.
 
-## Stage 3B — weak-network resilience (planned; not implemented)
-Priorities before any player intervention:
-1. Improve session-level degradation classification so repeated rebuffering and low-buffer samples cannot be hidden by a healthy final 12-second window.
-2. Distinguish transient self-recovered buffering from fatal transport errors and sustained stalls; do not restart the player for every short `waiting` event.
-3. Add a conservative, cooldown-protected recovery policy only when measurements show sustained starvation or a fatal stream failure. Keep the existing five-attempt ceiling and online/offline pause.
-4. Preserve the known-good mpegts.js configuration until a one-variable experiment demonstrates a measurable benefit on a weak connection.
-5. Re-test on the same device/network/channel before comparing changes; then run a separately labeled simultaneous two-viewer test if needed.
+## Stage 3B — weak-network resilience (first diagnostic slice committed; deployment pending)
+
+Code commits on the isolated branch:
+- `698d9c23f0df00060231ce8919b7d2f0bc9c6823`: session-aware network assessment. The displayed GOOD/FAIR/WEAK/CRITICAL level now considers the session's accumulated playback ratio, rebuffer count, and low-buffer sample ratio in addition to the rolling 12-second buffer trend. Session classification waits for at least 60 buffer samples to avoid startup noise.
+- `367dd754500fc7c7b895b3f0684b6d9e1ed2c818`: require enough samples before applying session-level classification.
+- `7c15f8707b5503eca8498de99bdba9ec8cbe2a90`: count each successful `playing` transition in the health report. Earlier reports showed `playingCount: 0` despite multiple PLAYING events; this counter was not being incremented.
+
+This first slice is diagnostic-only:
+- It does not restart playback on short `waiting` events.
+- It does not change the mpegts.js configuration, stream URL, relay, or upstream request behavior.
+- It is intended to prevent a healthy final 12-second buffer window from hiding a poor session history, as happened in the Morocco beIN report (67% play ratio and 21 rebuffer episodes, while the final rolling classifier said GOOD).
+
+**Verification status:** commits are on `live-player-isolated-test`, but the Render deployment list still shows the previous live commit `84d04efb03ce5986bc1600a8f12e23e357d9408e`. The new code has not yet been build-verified or tested in the browser. Do not use the updated classifier for a test until the latest branch commit is live on the isolated Render service.
+
+Next, after deployment/build verification:
+1. Repeat the same channel on the Morocco device for 10–15 minutes and inspect whether the session-level classification agrees with playback ratio and rebuffer count.
+2. Only after that, design a conservative cooldown-protected intervention for sustained starvation or fatal transport errors. Keep the five-attempt ceiling and online/offline pause.
+3. Preserve the known-good mpegts.js configuration until a one-variable experiment demonstrates a measurable benefit on a weak connection.
 
 Limitations: a fixed-bitrate MPEG-TS stream cannot be downshifted by the browser. Genuine quality adaptation requires upstream multi-variant HLS or a separately engineered lower-bitrate rendition. Do not claim that a client-side player can create adaptive quality from a single fixed-bitrate TS source.
