@@ -335,6 +335,43 @@ export default function LiveDiagnostic() {
     window.addEventListener('offline', onNetworkOffline);
     window.addEventListener('online', onNetworkOnline);
 
+    const checkStarvation = () => {
+      starvationTimer = null;
+      if (disposed || video.paused || recoveryPending || recoveryTimer || recoveryExhausted) return;
+      const current = telemetryRef.current;
+      if (!current.firstPlayAt || current.lastState !== 'buffering' || !current.bufferingSince) return;
+      const waitingForMs = performance.now() - current.bufferingSince;
+      let ahead = 0;
+      for (let i = 0; i < video.buffered.length; i++) {
+        if (video.currentTime >= video.buffered.start(i) && video.currentTime <= video.buffered.end(i)) {
+          ahead = video.buffered.end(i) - video.currentTime;
+          break;
+        }
+      }
+      if (waitingForMs < STARVATION_WAIT_MS) return;
+      if (ahead > 0.5) {
+        log('STARVATION WATCHDOG · rechecking buffer', 'Waiting=' + Math.round(waitingForMs / 1000) + 's · bufferAhead=' + ahead.toFixed(1) + 's. No reconnect while playable media remains.');
+        // Keep watching the same uninterrupted wait. The original implementation
+        // stopped checking here, so a buffer that drained later could go untreated.
+        starvationTimer = window.setTimeout(checkStarvation, 5000);
+        return;
+      }
+      if (starvationInterventions >= MAX_STARVATION_INTERVENTIONS) {
+        log('STARVATION INTERVENTION LIMIT', 'Maximum ' + MAX_STARVATION_INTERVENTIONS + ' starvation-triggered reconnects reached for this session.');
+        return;
+      }
+      const sinceLast = Date.now() - lastStarvationRecoveryAt;
+      if (lastStarvationRecoveryAt && sinceLast < STARVATION_COOLDOWN_MS) {
+        log('STARVATION COOLDOWN · no reconnect', 'A previous starvation intervention was less than ' + (STARVATION_COOLDOWN_MS / 1000) + 's ago.');
+        return;
+      }
+      starvationInterventions += 1;
+      lastStarvationRecoveryAt = Date.now();
+      setStarvationStats({ interventions: starvationInterventions, max: MAX_STARVATION_INTERVENTIONS, cooldownSeconds: STARVATION_COOLDOWN_MS / 1000, lastTrigger: 'Sustained waiting ' + Math.round(waitingForMs / 1000) + 's · buffer ' + ahead.toFixed(1) + 's' });
+      report('SMART STARVATION INTERVENTION', 'Sustained buffering for ' + Math.round(waitingForMs / 1000) + 's with only ' + ahead.toFixed(1) + 's buffered. Starting one cooldown-protected recovery.');
+      scheduleAutoRecovery('Sustained buffer starvation: waiting ' + Math.round(waitingForMs / 1000) + 's, buffer ' + ahead.toFixed(1) + 's');
+    };
+
     const listeners = {
       loadstart: () => { setHealth(prev => ({ ...prev, connection: 'REQUEST STARTED' })); report('Browser started loading stream'); },
       loadedmetadata: () => { setHealth(prev => ({ ...prev, connection: 'PASS' })); report('Metadata received', 'duration=' + video.duration + ' · dimensions=' + video.videoWidth + '×' + video.videoHeight); },
@@ -379,34 +416,7 @@ export default function LiveDiagnostic() {
         setHealth(prev => ({ ...prev, bufferingCount: prev.bufferingCount + 1, stability: 'WARNING' }));
         report('BUFFERING — waiting for media data', 'Playback buffer is temporarily empty; check buffer depth and transfer speed.');
         if (t.firstPlayAt && !video.paused && !starvationTimer && !recoveryPending) {
-          starvationTimer = window.setTimeout(() => {
-            starvationTimer = null;
-            if (disposed || video.paused || recoveryPending || recoveryTimer || recoveryExhausted) return;
-            const current = telemetryRef.current;
-            const waitingForMs = current.bufferingSince ? performance.now() - current.bufferingSince : 0;
-            let ahead = 0;
-            for (let i = 0; i < video.buffered.length; i++) {
-              if (video.currentTime >= video.buffered.start(i) && video.currentTime <= video.buffered.end(i)) { ahead = video.buffered.end(i) - video.currentTime; break; }
-            }
-            if (waitingForMs < STARVATION_WAIT_MS || ahead > 0.5) {
-              log('STARVATION WATCHDOG · no reconnect', 'Waiting=' + Math.round(waitingForMs / 1000) + 's · bufferAhead=' + ahead.toFixed(1) + 's. The stream still has data or the wait was not sustained.');
-              return;
-            }
-            if (starvationInterventions >= MAX_STARVATION_INTERVENTIONS) {
-              log('STARVATION INTERVENTION LIMIT', 'Maximum ' + MAX_STARVATION_INTERVENTIONS + ' starvation-triggered reconnects reached for this session.');
-              return;
-            }
-            const sinceLast = Date.now() - lastStarvationRecoveryAt;
-            if (lastStarvationRecoveryAt && sinceLast < STARVATION_COOLDOWN_MS) {
-              log('STARVATION COOLDOWN · no reconnect', 'A previous starvation intervention was less than ' + (STARVATION_COOLDOWN_MS / 1000) + 's ago.');
-              return;
-            }
-            starvationInterventions += 1;
-            lastStarvationRecoveryAt = Date.now();
-            setStarvationStats({ interventions: starvationInterventions, max: MAX_STARVATION_INTERVENTIONS, cooldownSeconds: STARVATION_COOLDOWN_MS / 1000, lastTrigger: 'Sustained waiting ' + Math.round(waitingForMs / 1000) + 's · buffer ' + ahead.toFixed(1) + 's' });
-            report('SMART STARVATION INTERVENTION', 'Sustained buffering for ' + Math.round(waitingForMs / 1000) + 's with only ' + ahead.toFixed(1) + 's buffered. Starting one cooldown-protected recovery.');
-            scheduleAutoRecovery('Sustained buffer starvation: waiting ' + Math.round(waitingForMs / 1000) + 's, buffer ' + ahead.toFixed(1) + 's');
-          }, STARVATION_WAIT_MS);
+          starvationTimer = window.setTimeout(checkStarvation, STARVATION_WAIT_MS);
         }
       },
       stalled: () => { setHealth(prev => ({ ...prev, stallCount: prev.stallCount + 1, stability: 'WARNING' })); report('NETWORK STALLED — browser is waiting for data', 'Possible upstream/network delay; compare with transfer speed and buffer metrics.'); },
