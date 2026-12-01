@@ -348,7 +348,10 @@ export default function LiveDiagnostic() {
           break;
         }
       }
-      if (waitingForMs < STARVATION_WAIT_MS) return;
+      if (waitingForMs < STARVATION_WAIT_MS) {
+        starvationTimer = window.setTimeout(checkStarvation, Math.max(250, STARVATION_WAIT_MS - waitingForMs));
+        return;
+      }
       if (ahead > 0.5) {
         log('STARVATION WATCHDOG · rechecking buffer', 'Waiting=' + Math.round(waitingForMs / 1000) + 's · bufferAhead=' + ahead.toFixed(1) + 's. No reconnect while playable media remains.');
         // Keep watching the same uninterrupted wait. The original implementation
