@@ -276,12 +276,31 @@ function App() {
   useEffect(()=>{document.getElementById('seo-static-content')?.remove();},[]);
   useEffect(()=>{
     let cancelled=false;
-    const match=window.location.pathname.match(/^\/title\/(movie|series)\/([^/]+)/);
-    if(!match)return;
-    const type=match[1]==='series'?'tv':'movie';
-    resolveTitle({imdb_id:decodeURIComponent(match[2])},type).then(item=>{if(!cancelled&&item)setSelected(item);}).catch(()=>{});
-    return()=>{cancelled=true;};
+    const loadRoute=()=>{
+      const path=window.location.pathname;
+      const titleMatch=path.match(/^\/title\/(movie|series)\/([^/]+)/);
+      const episodeMatch=path.match(/^\/episode\/([^/]+)\/s(\d+)\/e(\d+)/);
+      if(!titleMatch&&!episodeMatch){setSelected(null);return;}
+      const type=episodeMatch?'tv':titleMatch[1]==='series'?'tv':'movie';
+      const id=decodeURIComponent(episodeMatch?episodeMatch[1]:titleMatch[2]);
+      resolveTitle({imdb_id:id},type).then(item=>{
+        if(cancelled||!item)return;
+        if(episodeMatch)setDetailSeason(Number(episodeMatch[2]));
+        setSelected(item);
+      }).catch(()=>{});
+    };
+    loadRoute();window.addEventListener('popstate',loadRoute);
+    return()=>{cancelled=true;window.removeEventListener('popstate',loadRoute);};
   },[]);
+  useEffect(()=>{
+    const title=selected?titleOf(selected)+' — JOKSTREAM':'JOKSTREAM — Latest Movies, Series & Live TV';
+    const description=selected?(selected.overview||'Discover '+titleOf(selected)+' on JOKSTREAM.'):'Discover the latest movies and series, explore live TV channels and find what is worth watching on JOKSTREAM.';
+    document.title=title;
+    let meta=document.querySelector('meta[name="description"]');if(meta)meta.setAttribute('content',description.slice(0,280));
+    let canonical=document.querySelector('link[rel="canonical"]');if(canonical)canonical.setAttribute('href',window.location.origin+(selected?titlePath(selected):'/'));
+    let schema=document.getElementById('jokstream-dynamic-schema');if(!schema){schema=document.createElement('script');schema.id='jokstream-dynamic-schema';schema.type='application/ld+json';document.head.appendChild(schema);}
+    schema.textContent=JSON.stringify(selected?{'@context':'https://schema.org','@type':selected.media_type==='tv'?'TVSeries':'Movie','name':titleOf(selected),'description':description,'image':posterOf(selected.backdrop_path||selected.poster_path,'w780'),'url':window.location.href}:{'@context':'https://schema.org','@type':'WebSite','name':'JOKSTREAM','url':window.location.origin+'/'});
+  },[selected]);
   useEffect(()=>{
     if(section!=='Home')return;
     let cancelled=false;
@@ -330,7 +349,7 @@ function App() {
   useEffect(()=>{
     if(!selected||selected.media_type!=='tv'){setSeasonDetails([]);return;}
     const available=(selected.seasons||selected.vidsrc_seasons||[]).filter(x=>Number(x.season_number??x.season??0)>0);
-    const first=Number(available[0]?.season_number??available[0]?.season??1);
+    const routeSeason=window.location.pathname.match(/^\/episode\/[^/]+\/s(\d+)\/e\d+/);\n    const first=Number(routeSeason?.[1]||available[0]?.season_number||available[0]?.season||1);
     let cancelled=false;
     setDetailSeason(first);setSeasonLoading(true);
     json(FLIX+'/api/tv/'+encodeURIComponent(selected.tmdb_id||selected.id)+'/season/'+first,{signal:AbortSignal.timeout(12000)})
