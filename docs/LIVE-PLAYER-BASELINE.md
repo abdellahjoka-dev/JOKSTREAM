@@ -173,3 +173,37 @@ A fresh 702-second single-viewer run was reported from the isolated lab, USA New
 ### Next step — weak-network validation
 
 Proceed to a separate test in a location with weaker mobile signal / less reliable reception. Keep the same device, channel (USA NewsNation), AAC mode, player settings, and 10–15 minute test duration where practical. Do not manually throttle the connection or change player settings during the run. Copy the full report while playback is still running, then send it for comparison. This will test weak-network behavior; it will not by itself establish multi-viewer scalability.
+
+
+## Stage 3A — bounded client-side Smart Recovery (implementation added; deployment/test pending)
+
+Commit: `3a9e0eccc0758866939ac15401bf7cfd0d2093e1`  
+File: `src/LiveDiagnostic.jsx`
+
+The isolated MPEG-TS/AAC player now has a client-side recovery controller in addition to the relay's bounded upstream reconnects:
+
+- Watches fatal network/early-EOF errors and unexpected live-stream completion.
+- Recreates the mpegts.js player instance while preserving the original tested configuration:
+  `enableWorker: true`, `enableStashBuffer: true`, `stashInitialSize: 384`, `liveBufferLatencyChasing: true`, `liveBufferLatencyMaxLatency: 24`, `liveBufferLatencyMinRemain: 6`.
+- Uses bounded exponential delays (1, 2, 4, 8, then 12 seconds) and a maximum of five consecutive client reconnect attempts.
+- Pauses retries while the browser is offline and resumes with an immediate attempt after the browser reports the network online.
+- Uses a 20-second watchdog for each retry attempt. A successful `playing` event records recovery; 20 seconds of stable playback clears the consecutive-attempt counter.
+- Exposes recovery state, total attempts, successful recoveries, failed attempts, and last reason in the diagnostic panel and the copied JSON report.
+- Does not change the live source URL, transcode settings, AAC relay settings, or production services.
+
+Important limitations:
+- This is a bounded recovery mechanism, not a promise of uninterrupted playback. Each client retry creates a new request to the isolated AAC relay; repeated failures still consume relay/provider requests.
+- After five consecutive failures, the player stops automatic retries and asks for a manual Retry channel action. This prevents a retry storm.
+- The current copied report is device-local. In a two-viewer test, each phone must copy and share its own report; this build does not silently upload a friend's browser/network telemetry to the owner's phone.
+- The isolated AAC relay allows up to three concurrent streams. A two-person test uses two of those slots when both watch AAC simultaneously. Do not add more viewers or run repeated long tests until the first pair test is reviewed.
+
+### Two-viewer validation protocol
+
+1. Confirm both isolated Render services have deployed the same latest branch commit and are Live.
+2. Owner and friend open the same isolated lab URL on separate devices and select USA NewsNation, AAC mode.
+3. Start both streams within about one minute of each other and keep both pages open for 10–15 minutes on the normal network first.
+4. Each device copies its own full report before closing the page. The owner collects both reports; label which one belongs to owner and friend.
+5. Compare playback ratio, buffer minimum/average, rebuffer count, recovery attempts/successes/failures, startup time, and any relay 503/limit events.
+6. Only after the normal two-viewer run is clean, repeat in weak signal conditions. Do not deliberately disconnect Wi-Fi during this first shared run.
+
+**Verification status:** code committed to the isolated branch; Render deployment/build and runtime recovery behavior still require confirmation. No changes to `main`, production Workers, `jokflix`, `jokstream-api`, or production AAC relay.
