@@ -191,6 +191,8 @@ The isolated MPEG-TS/AAC player now has a client-side recovery controller in add
 - Pauses retries while the browser is offline and resumes with an immediate attempt after the browser reports the network online.
 - Uses a 20-second watchdog for each retry attempt. A successful `playing` event records recovery; 20 seconds of stable playback clears the consecutive-attempt counter.
 - Exposes recovery state, total attempts, successful recoveries, failed attempts, and last reason in the diagnostic panel and the copied JSON report.
+- The copied report explicitly identifies its scope as the current browser/device only. The `loadTest` field no longer falsely assumes a single viewer; concurrent viewer count is not server-measured in this build.
+- Latest report-scope clarification commit: `62202e3c51914cd54eede31317ed47bca3c1fc25`.
 - Does not change the live source URL, transcode settings, AAC relay settings, or production services.
 
 Important limitations:
