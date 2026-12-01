@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const PORT = Number(process.env.PORT || 10000);
-const UPSTREAM = String(process.env.UPSTREAM_API || 'https://jokstream-live-test-api.abdonarjah.workers.dev').replace(/\\/$/, '');
+const UPSTREAM = String(process.env.UPSTREAM_API || 'https://jokstream-live-test-api.abdonarjah.workers.dev').replace(/\/$/, '');
 const ALLOWED_ORIGINS = new Set([
   process.env.ALLOWED_ORIGIN || 'https://jokstream-live-isolated-lab.onrender.com'
 ]);
@@ -31,7 +31,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method !== 'GET' || !ALLOWED_ORIGINS.has(req.headers.origin)) {
     res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Forbidden');
   }
-  const match = req.url.match(/^\\/audio\\/live\\/(\\d+)\\.ts$/);
+  const match = req.url.match(/^\/audio\/live\/(\d+)\.ts$/);
   if (!match) { res.writeHead(404); return res.end('Not found'); }
   if (activeStreams >= MAX_STREAMS) {
     res.writeHead(503, { 'Retry-After': '5', 'Content-Type': 'text/plain' }); return res.end('Isolated AAC relay is at its test concurrency limit');
