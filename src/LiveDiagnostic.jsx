@@ -168,7 +168,7 @@ export default function LiveDiagnostic() {
       } else {
         const player = mpegts.createPlayer(
           { type: 'mpegts', isLive: true, url },
-          { enableWorker: true, enableStashBuffer: true, stashInitialSize: 128, liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 12, liveBufferLatencyMinRemain: 2 }
+          { enableWorker: true, enableStashBuffer: true, stashInitialSize: 384, liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 12, liveBufferLatencyMinRemain: 2 }
         );
         engineRef.current = player;
         player.on(mpegts.Events.ERROR, (type, detail, info) => { const reason = [type, detail, info?.code, info?.msg].filter(Boolean).join(' / '); setHealth(prev => ({ ...prev, connection: 'FAIL', stability: 'FAIL', error: reason })); report('MPEG-TS ENGINE ERROR', reason); });
