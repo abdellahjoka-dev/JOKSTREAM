@@ -24,7 +24,7 @@ async function mapLimit(values,limit,fn){const out=[];let i=0;await Promise.all(
 const all=[];
 for(const type of ['movie','tv']){
  const raw=[...(await provider(type,1)),...(await provider(type,2))];
- const unique=[...new Map(raw.map(x=>[String(x.imdb_id||x.tmdb_id||''),x])).values()].filter(x=>x.imdb_id||x.tmdb_id).slice(0,30);
+ const unique=[...new Map(raw.map(x=>[String(x.imdb_id||x.tmdb_id||''),x])).values()].filter(x=>x.imdb_id||x.tmdb_id).slice(0,15);
  const resolved=(await mapLimit(unique,5,x=>detail(type,x))).filter(Boolean);
  all.push(...resolved);
 }
@@ -32,7 +32,7 @@ const records=all.map(x=>({...x,path:'/title/'+(x.type==='tv'?'series':'movie')+
 const shows=records.filter(x=>x.type==='tv'&&x.tmdb);
 const episodes=[];
 for(const show of shows){
- const seasons=show.seasons.filter(x=>Number(x.season_number??x.season??0)>0).sort((a,b)=>Number(b.season_number??b.season??0)-Number(a.season_number??a.season??0)).slice(0,3);
+ const seasons=show.seasons.filter(x=>Number(x.season_number??x.season??0)>0).sort((a,b)=>Number(b.season_number??b.season??0)-Number(a.season_number??a.season??0)).slice(0,1);
  for(const season of seasons){
   const seasonNo=Number(season.season_number??season.season);
   try{
