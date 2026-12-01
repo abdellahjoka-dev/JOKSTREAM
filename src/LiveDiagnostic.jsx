@@ -31,6 +31,7 @@ export default function LiveDiagnostic() {
   const [networkIntelligence, setNetworkIntelligence] = useState({ level: 'WAITING', averageBuffer: '—', advice: 'Waiting for playback samples…' });
   const networkSamplesRef = useRef([]);
   const networkCandidateRef = useRef({ level: 'WAITING', count: 0 });
+  const networkLevelRef = useRef('WAITING');
 
   const log = useCallback((message, detail = '') => {
     const time = new Date().toLocaleTimeString();
@@ -93,6 +94,7 @@ export default function LiveDiagnostic() {
     telemetryRef.current = { firstPlayAt: 0, playingSince: 0, bufferingSince: 0, playingMs: 0, bufferingMs: 0, rebufferCount: 0, startupMs: null, lastState: 'loading', bufferSamples: 0, bufferSum: 0, bufferMin: null, bufferMax: 0, lowBufferSamples: 0, recoveryCount: 0, recoverySumMs: 0, recoveryMaxMs: 0, lastRecoveryMs: null };
     networkSamplesRef.current = [];
     networkCandidateRef.current = { level: 'WAITING', count: 0 };
+    networkLevelRef.current = 'WAITING';
     setNetworkIntelligence({ level: 'WAITING', averageBuffer: '—', advice: 'Waiting for playback samples…' });
     const net = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
     setTelemetry({ startup: '—', playRatio: '—', bufferAhead: '—', bufferMin: '—', bufferMax: '—', bufferAvg: '—', lowBufferSamples: 0, rebuffering: 0, bufferingTime: '0s', playingTime: '0s', recoveryAvg: '—', recoveryMax: '—', lastRecovery: '—', network: net?.effectiveType || 'Unknown', downlink: Number.isFinite(net?.downlink) ? net.downlink + ' Mbps' : '—', rtt: Number.isFinite(net?.rtt) ? net.rtt + ' ms' : '—', saveData: net?.saveData ? 'ON' : net ? 'OFF' : 'Unavailable', session: '0s', loadTest: 'NOT RUN · 1 viewer' });
@@ -141,7 +143,8 @@ export default function LiveDiagnostic() {
           if (pending.level === candidate) pending.count += 1;
           else networkCandidateRef.current = { level: candidate, count: 1 };
           const confirmed = networkCandidateRef.current.count >= (candidate === 'CRITICAL' ? 2 : 3);
-          const level = confirmed ? candidate : networkIntelligence.level;
+          if (confirmed) networkLevelRef.current = candidate;
+          const level = networkLevelRef.current;
           const advice = level === 'CRITICAL'
             ? 'Buffer is at risk. Wait for recovery and avoid switching channels. This fixed-bitrate TS stream cannot be quality-switched in the browser.'
             : level === 'WEAK'
