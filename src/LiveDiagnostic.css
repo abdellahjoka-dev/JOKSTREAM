@@ -67,3 +67,7 @@ button{cursor:pointer}
 @media(max-width:520px){.lab-source-row{flex-direction:column}.lab-source-row button{width:100%}}
 
 .lab-health-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 2px}.lab-health-grid>div{background:#0b0c09;border:1px solid #49401f;border-radius:8px;padding:10px;min-width:0}.lab-health-grid small{display:block;color:#a89a68;font-size:9px;letter-spacing:.8px;margin-bottom:6px}.lab-health-grid strong{font-size:12px;color:#f0d56a;overflow-wrap:anywhere}.lab-health-grid>div:nth-child(1) strong,.lab-health-grid>div:nth-child(2) strong{color:#7ee0a4}.lab-health-grid>div:nth-child(3) strong{color:#f0c95a}@media(max-width:520px){.lab-health-grid{grid-template-columns:1fr 1fr}}
+
+.lab-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.lab-health-grid>div{min-height:58px}
+.lab-health-grid strong{font-variant-numeric:tabular-nums}
