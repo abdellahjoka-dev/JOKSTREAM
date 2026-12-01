@@ -159,15 +159,24 @@ export default function LiveDiagnostic() {
           else networkCandidateRef.current = { level: candidate, count: 1 };
           const confirmed = networkCandidateRef.current.count >= (candidate === 'CRITICAL' ? 2 : 3);
           if (confirmed) networkLevelRef.current = candidate;
-          const level = networkLevelRef.current;
+          const rollingLevel = networkLevelRef.current;
+          // A healthy final 12-second window must not hide a degraded session history.
+          const sessionPlayRatio = (t.playingMs / elapsed) * 100;
+          const lowBufferRatio = t.lowBufferSamples / Math.max(1, t.bufferSamples);
+          let sessionLevel = 'GOOD';
+          if (sessionPlayRatio < 75 || t.rebufferCount >= 15) sessionLevel = 'CRITICAL';
+          else if (sessionPlayRatio < 90 || t.rebufferCount >= 8 || lowBufferRatio >= 0.2) sessionLevel = 'WEAK';
+          else if (sessionPlayRatio < 96 || t.rebufferCount >= 3 || lowBufferRatio >= 0.1) sessionLevel = 'FAIR';
+          const severity = { WAITING: 0, GOOD: 1, FAIR: 2, WEAK: 3, CRITICAL: 4 };
+          const level = severity[sessionLevel] > severity[rollingLevel] ? sessionLevel : rollingLevel;
           const advice = level === 'CRITICAL'
-            ? 'Buffer is at risk. Wait for recovery and avoid switching channels. This fixed-bitrate TS stream cannot be quality-switched in the browser.'
+            ? 'Session health is degraded: repeated rebuffering or low playback ratio was recorded. A recent healthy buffer window does not erase earlier interruptions. Automatic restart is reserved for fatal errors, not brief waiting events.'
             : level === 'WEAK'
-              ? 'Weak buffer trend: preserve the current session and avoid unnecessary channel changes. Quality switching is unavailable for fixed-bitrate TS.'
+              ? 'The session has accumulated repeated buffering or low-buffer samples. Keep the current channel open; avoid unnecessary switches. Fixed-bitrate TS cannot be quality-switched in the browser.'
               : level === 'FAIR'
-                ? 'Moderate buffer headroom. Continue playback and watch for repeated low-buffer samples.'
+                ? 'Some session-level pressure was observed. Continue playback and monitor rebuffer count and buffer minimum, even if the latest buffer trend improves.'
                 : level === 'GOOD'
-                  ? 'Healthy buffer trend. No playback intervention is recommended.'
+                  ? 'Both recent buffer trend and session history look healthy. No playback intervention is recommended.'
                   : 'Collecting enough buffer samples to classify this connection…';
           setNetworkIntelligence({ level, averageBuffer: recentAverage.toFixed(1) + 's', advice });
         }
