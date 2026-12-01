@@ -34,7 +34,7 @@ export default function LiveDiagnostic() {
   }, []);
 
   const parseM3U = useCallback((text) => {
-    const lines = text.replace(/^\\uFEFF/, '').split(/\\r?\\n/);
+    const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
     const entries = [];
     let pending = null;
     for (const rawLine of lines) {
@@ -42,14 +42,14 @@ export default function LiveDiagnostic() {
       if (!line) continue;
       if (line.startsWith('#EXTINF')) {
         const attrs = {};
-        for (const match of line.matchAll(/([\\w-]+)=("([^"]*)"|'([^']*)'|([^\\s,]*))/g)) {
+        for (const match of line.matchAll(/([\w-]+)=("([^"]*)"|'([^']*)'|([^\s,]*))/g)) {
           attrs[match[1].toLowerCase()] = match[3] ?? match[4] ?? match[5] ?? '';
         }
         const comma = line.indexOf(',');
         const name = comma >= 0 ? line.slice(comma + 1).trim() : (attrs['tvg-name'] || 'Channel');
         pending = { name: attrs['tvg-name'] || name || 'Channel', stream_icon: attrs['tvg-logo'] || '', tvg_id: attrs['tvg-id'] || '', category_name: attrs['group-title'] || 'Other', url: '' };
       } else if (pending && !line.startsWith('#')) {
-        if (/^https?:\\/\\//i.test(line)) {
+        if (/^https?:\/\//i.test(line)) {
           pending.url = line;
           pending.stream_id = pending.tvg_id || 'm3u-' + entries.length;
           entries.push(pending);
@@ -198,7 +198,7 @@ export default function LiveDiagnostic() {
       const hls = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 30 });
       hlsRef.current = hls;
       hls.on(Hls.Events.MEDIA_ATTACHED, () => report('HLS media element attached'));
-      hls.on(Hls.Events.MANIFEST_LOADING, (_, data) => report('HLS manifest request started', data?.url || url));
+      hls.on(Hls.Events.MANIFEST_LOADING, () => report('Direct provider HLS manifest request started'));
       hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => report('HLS MANIFEST PARSED', 'levels=' + (data?.levels?.length || 0)));
       hls.on(Hls.Events.LEVEL_LOADED, (_, data) => report('HLS playlist loaded', 'details=' + (data?.details?.fragments?.length || 0) + ' segments'));
       hls.on(Hls.Events.ERROR, (_, data) => report('HLS ENGINE ERROR', 'type=' + data.type + ' · details=' + data.details + ' · fatal=' + data.fatal + ' · response=' + (data.response?.code || 'n/a') + ' · ' + (data.reason || '')));
