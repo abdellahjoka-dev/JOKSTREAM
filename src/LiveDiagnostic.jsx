@@ -114,11 +114,14 @@ export default function LiveDiagnostic() {
         if (video.currentTime >= video.buffered.start(i) && video.currentTime <= video.buffered.end(i)) { ahead = video.buffered.end(i) - video.currentTime; break; }
       }
       const elapsed = Math.max(1, now - startedAtRef.current);
-      t.bufferSamples += 1;
-      t.bufferSum += ahead;
-      t.bufferMin = t.bufferMin == null ? ahead : Math.min(t.bufferMin, ahead);
-      t.bufferMax = Math.max(t.bufferMax, ahead);
-      if (ahead < 2) t.lowBufferSamples += 1;
+      // Measure buffer quality only after the first successful playback start.
+      if (t.firstPlayAt) {
+        t.bufferSamples += 1;
+        t.bufferSum += ahead;
+        t.bufferMin = t.bufferMin == null ? ahead : Math.min(t.bufferMin, ahead);
+        t.bufferMax = Math.max(t.bufferMax, ahead);
+        if (ahead < 2) t.lowBufferSamples += 1;
+      }
       const totalBuffer = t.bufferingMs + (t.lastState === 'buffering' && t.bufferingSince ? now - t.bufferingSince : 0);
       const recoveryAvg = t.recoveryCount ? t.recoverySumMs / t.recoveryCount : null;
       setMetrics(prev => ({ ...prev, readyState: String(video.readyState), networkState: String(video.networkState), elapsed: Math.round(elapsed / 1000) + 's' }));
