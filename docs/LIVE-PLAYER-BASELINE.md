@@ -125,3 +125,29 @@ Two isolated-branch patches were then committed:
 3. Run for 10–15 minutes without switching channels.
 4. Copy the report. Pay special attention to min/average/max buffer-ahead, low-buffer sample count, recovery average/max, play ratio, and fatal errors.
 5. Compare against the baseline above. Do not change playback settings during this measurement run.
+
+
+## Latest user-observed session — normal connection, page closed after playback (2026-12-01)
+
+The user clarified that the relay's FFmpeg close at the end of the latest session occurred after they closed the lab page while playback was still running. Therefore this close is an expected client disconnect, not evidence of a relay failure or failed reconnect.
+
+Latest reported USA NewsNation AAC session:
+- Duration: 398 s; startup 6.8 s; playback ratio 97%.
+- Playback was active when the user closed the page.
+- Three brief rebuffer episodes were recorded; average recovery 0.2 s, maximum 0.4 s, latest 0.3 s.
+- Buffer ahead: current 7.4 s; min 0.2 s; average 10.5 s; max 22.5 s.
+- Buffering time 10 s; playing time 386 s; stalls 0; no fatal player error.
+- Browser network estimate: 4g, downlink 1.5 Mbps, RTT 150 ms.
+- The user reports that after the earlier AAC issue was fixed, further runs lasted roughly 9 minutes and another roughly 5 minutes, with only very brief interruptions that recovered so quickly they were barely noticeable. These are user-reported approximate durations.
+- Interpretation: promising normal-connection single-viewer playback with rapid recovery. This is not a weak-network validation and does not prove multi-viewer capacity.
+
+## Next controlled test — normal connection baseline
+
+Before deliberately seeking a weak-signal location, perform one more normal-connection run:
+1. Open the isolated lab and select USA NewsNation in AAC mode.
+2. Keep the page open and leave the same channel playing for 10–15 minutes; do not switch channels.
+3. At the end, press **Copy all report** while the player is still running, then send the copied report.
+4. Closing the page after copying is expected; it must not be interpreted as a playback failure.
+5. If the automatic assessment is GOOD and the report has no fatal errors or long stalls, then proceed to a separate weak-network test at a location with weaker signal. Do not change player settings between these two tests.
+
+The diagnostic UI now displays an automatic session assessment and copies the assessment, telemetry, network-intelligence classification, health checks, event timeline, browser, and session timestamp in one report. The assessment is a heuristic summary, not proof of provider or multi-viewer reliability.
