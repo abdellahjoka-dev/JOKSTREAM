@@ -124,7 +124,10 @@ async function resolveTitle(entry, type) {
   return null;
 }
 function App() {
-  const [section,setSection]=useState('Home');
+  const [section,setSection]=useState(()=>{
+    try{const saved=sessionStorage.getItem('jokstream_section');return ['Home','Movies','Series','Live TV','My List'].includes(saved)?saved:'Home';}
+    catch{return 'Home';}
+  });
   const [mobileMenu,setMobileMenu]=useState(false);
   const [search,setSearch]=useState('');
   const [home,setHome]=useState({movies:[],shows:[],topMovies:[],topShows:[]});
@@ -265,6 +268,7 @@ function App() {
       setLiveError(message);setNotice(message);
     }finally{setLiveLoading(false);liveLoadRef.current=false;}
   },[]);
+  useEffect(()=>{try{sessionStorage.setItem('jokstream_section',section);}catch{}},[section]);
   useEffect(()=>{loadHome();},[loadHome]);
   useEffect(()=>{
     if(!selected||selected.media_type!=='tv'){setSeasonDetails([]);return;}
