@@ -85,7 +85,7 @@ A later USA NewsNation AAC session exposed a real interruption:
 
 Two isolated-branch patches were then committed:
 - `a431972355ae258ed38b3380876335deb8356495`: relay now records upstream completion/error, FFmpeg exit code and signal, output byte counts, and attempts up to six bounded upstream/FFmpeg reconnects while keeping the downstream response open. Retry delay increases to a maximum of five seconds. The existing three-stream test concurrency limit remains.
-- `c41a8e630d86ed1a0685f0d1677ff6e8633bad6f`: diagnostics now count a rebuffer episode when a post-startup buffering transition begins, even if playback never recovers; recovery timing remains recorded only when playback resumes. This prevents a fatal EOF during buffering from being reported as zero rebuffer events.
+- `c41a8e630d86ed1a0685f0d1677ff6e8633bad6f`: diagnostics now count a rebuffer episode when a post-startup buffering transition begins, even if playback never recovers; recovery timing remains recorded only when playback resumes. This prevents a fatal EOF during buffering from being reported as zero rebuffer events.\n- `1c3eb6196422c3baf58182ec70ed3b23967be970`: each relay attempt now captures its own abort controller so an asynchronous pipeline error cannot accidentally inspect a cleared controller from a later attempt.
 
 **These patches are not yet considered verified.** Confirm the isolated Render deployment is live, then repeat one 10–15 minute single-viewer session and inspect relay logs. A reconnect is a bounded recovery attempt, not a guarantee of seamless playback; the stream may briefly pause while the relay reopens the live source. No production service has been changed.
 
