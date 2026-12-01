@@ -3,7 +3,7 @@ import mpegts from 'mpegts.js';
 import Hls from 'hls.js';
 import './LiveDiagnostic.css';
 
-const API = 'https://jokstream-api.abdonarjah.workers.dev';
+const API = 'https://jokstream-live-test-api.abdonarjah.workers.dev';
 const PAGE_SIZE = 100;
 
 export default function LiveDiagnostic() {
@@ -89,7 +89,7 @@ export default function LiveDiagnostic() {
     setStatus('Starting ' + (mode === 'ts' ? 'MPEG-TS' : mode === 'aac' ? 'AAC audio conversion' : 'HLS') + ' playback…');
     const extension = mode === 'hls' ? 'm3u8' : 'ts';
     const url = mode === 'aac'
-      ? 'https://jokstream-audio-relay.onrender.com/audio/live/' + encodeURIComponent(selected.stream_id) + '.ts'
+      ? 'https://jokstream-live-test-audio.onrender.com/audio/live/' + encodeURIComponent(selected.stream_id) + '.ts'
       : API + '/stream/live/' + encodeURIComponent(selected.stream_id) + '.' + extension;
     const report = (message, detail = '') => {
       if (disposed) return;
