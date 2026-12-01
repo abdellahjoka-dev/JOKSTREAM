@@ -274,14 +274,61 @@ export default function LiveDiagnostic() {
     setStatus('Selected ' + (channel.name || channel.title || 'channel'));
     log('Channel selected', 'M3U stream_id=' + channel.stream_id + ' · category=' + (channel.category_name || channel.category_id || '—'));
   };
-  const copyDiagnostics = () => {
-    const report = {
-      channel: selected ? { name: selected.name, stream_id: selected.stream_id, category: selected.category_name || selected.category_id } : null,
-      mode, status, metrics, health, telemetry, events,
-      browser: navigator.userAgent,
-      timestamp: new Date().toISOString()
+  const getSessionAssessment = () => {
+    const seconds = Number.parseInt(telemetry.session, 10) || 0;
+    const ratio = Number.parseInt(telemetry.playRatio, 10);
+    const recovery = Number.parseFloat(telemetry.recoveryAvg);
+    if (!selected || health.firstFrame !== 'PASS') {
+      return { level: 'WAITING', title: 'Waiting for playback', detail: 'Start a channel and let it play before copying the final report.' };
+    }
+    if (health.error || health.connection === 'FAIL' || health.stability === 'FAIL') {
+      return { level: 'FAIL', title: 'Playback failure detected', detail: health.error || 'A fatal connection or stability check failed.' };
+    }
+    if (Number.isFinite(ratio) && ratio < 85) {
+      return { level: 'CHECK', title: 'Needs review', detail: 'Playback ratio is below 85%. Check the event timeline and buffering duration.' };
+    }
+    if ((Number.isFinite(recovery) && recovery > 2) || health.stallCount > 0 || (Number.isFinite(ratio) && ratio < 95)) {
+      return { level: 'CHECK', title: 'Playable, but interruptions need review', detail: 'Playback recovered, but there were longer recovery periods, stalls, or a lower playback ratio.' };
+    }
+    return {
+      level: 'GOOD',
+      title: 'Good playback · rapid recovery',
+      detail: health.bufferingCount > 1
+        ? 'Playback is healthy overall. Short buffering events were observed; compare their count and recovery time in the report.'
+        : 'No meaningful playback interruption has been detected in this session.'
     };
-    navigator.clipboard?.writeText(JSON.stringify(report, null, 2)).then(() => setStatus('Diagnostics copied')).catch(() => setStatus('Could not copy diagnostics'));
+  };
+
+  const copyDiagnostics = async () => {
+    const assessment = getSessionAssessment();
+    const report = {
+      testPurpose: 'Normal-connection baseline test. Do not deliberately weaken the network in this run.',
+      assessment,
+      channel: selected ? { name: selected.name, stream_id: selected.stream_id, category: selected.category_name || selected.category_id } : null,
+      mode, status, metrics, health, telemetry, networkIntelligence, events,
+      browser: navigator.userAgent,
+      timestamp: new Date().toISOString(),
+      note: 'Copy this report while playback is running or just after the test. Closing the page after copying is expected and must not be counted as a playback failure.'
+    };
+    const text = JSON.stringify(report, null, 2);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        const copied = document.execCommand('copy');
+        area.remove();
+        if (!copied) throw new Error('Clipboard unavailable');
+      }
+      setStatus('Full diagnostics copied — ready to send');
+    } catch {
+      setStatus('Could not copy automatically — try again or select the report manually');
+    }
   };
 
   return (
@@ -323,7 +370,8 @@ export default function LiveDiagnostic() {
           <div className="lab-pagination"><button disabled={loading || page <= 1} onClick={() => loadPage(page - 1, category, query)}>Previous</button><span>Page {page} / {pages}</span><button disabled={loading || page >= pages} onClick={() => loadPage(page + 1, category, query)}>Next</button></div>
         </div>
         <div className="lab-panel lab-diagnostics">
-          <div className="lab-panel-head"><div><span className="lab-eyebrow">LIVE ANALYSIS</span><h2>Diagnostics</h2></div><button onClick={copyDiagnostics} disabled={!events.length}>Copy report</button></div>
+          <div className="lab-panel-head"><div><span className="lab-eyebrow">LIVE ANALYSIS</span><h2>Diagnostics</h2></div><button onClick={copyDiagnostics} disabled={!events.length}>Copy all report</button></div>
+          <div className={'lab-assessment ' + getSessionAssessment().level.toLowerCase()}><div><small>AUTOMATIC SESSION ASSESSMENT</small><strong>{getSessionAssessment().title}</strong></div><p>{getSessionAssessment().detail}</p></div>
           <div className="lab-metrics">
             {Object.entries(metrics).map(([key, value]) => <div key={key}><small>{key.replace(/[A-Z]/g, x => ' ' + x).toUpperCase()}</small><strong>{value}</strong></div>)}
           </div>
