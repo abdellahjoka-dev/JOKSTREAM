@@ -29,6 +29,19 @@ for(const type of ['movie','tv']){
  all.push(...resolved);
 }
 const records=all.map(x=>({...x,path:'/title/'+(x.type==='tv'?'series':'movie')+'/'+encodeURIComponent(x.id)+'/'+slug(x.name)+'/'}));
+const shows=records.filter(x=>x.type==='tv'&&x.tmdb);
+const episodes=[];
+for(const show of shows){
+ const seasons=show.seasons.filter(x=>Number(x.season_number??x.season??0)>0).sort((a,b)=>Number(b.season_number??b.season??0)-Number(a.season_number??a.season??0)).slice(0,3);
+ for(const season of seasons){
+  const seasonNo=Number(season.season_number??season.season);
+  try{
+   const d=await get(FLIX+'/api/tv/'+encodeURIComponent(show.tmdb)+'/season/'+seasonNo);
+   const eps=(d.episodes||[]).filter(ep=>Number(ep.episode_number)>0).sort((a,b)=>String(b.air_date||'').localeCompare(String(a.air_date||''))).slice(0,2);
+   for(const ep of eps){const epNo=Number(ep.episode_number);episodes.push({type:'episode',id:show.id,parentId:show.id,parentName:show.name,season:seasonNo,episode:epNo,name:ep.name||('Episode '+epNo),description:ep.overview||show.description,year:String(ep.air_date||'').slice(0,4),image:ep.still_path?IMAGE+'w1280'+ep.still_path:(show.image||show.poster),air_date:ep.air_date||'',path:'/episode/'+encodeURIComponent(show.id)+'/s'+seasonNo+'/e'+epNo+'/'+slug(show.name+' '+(ep.name||'episode-'+epNo))+'/'});}
+  }catch{}
+ }
+}
 await mkdir('public',{recursive:true});
-await writeFile('public/seo-catalog.json',JSON.stringify({generatedAt:new Date().toISOString(),items:records},null,2));
-console.log('SEO catalogue prepared:',records.length,'verified Vidsrc titles');
+await writeFile('public/seo-catalog.json',JSON.stringify({generatedAt:new Date().toISOString(),items:records,episodes},null,2));
+console.log('SEO catalogue prepared:',records.length,'titles and',episodes.length,'episodes');
