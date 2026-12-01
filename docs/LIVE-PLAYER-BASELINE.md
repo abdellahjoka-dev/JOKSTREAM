@@ -80,9 +80,10 @@ Preserve the Stage 1 player configuration unchanged as the rollback baseline:
 - Startup, playback ratio, buffer-ahead, rebuffer and network telemetry.
 - Continuous buffer range statistics and recovery timing (this patch).
 
-### Stage 2 — weak-network adaptation (not implemented)
-- Classify network conditions from observed throughput, buffer trend, and recovery history.
-- Conservative recovery actions with cooldowns and explicit fallbacks.
+### Stage 2 — weak-network adaptation (in progress)
+- **Stage 2A implemented in the isolated lab:** rolling 12-second buffer trend classification (GOOD / FAIR / WEAK / CRITICAL), with 2–3 consecutive-sample confirmation to reduce flapping; reports recent average buffer and a context-aware recommendation.
+- Stage 2A is intentionally observation-only: it does not restart playback, alter the stream URL, increase request volume, or change the proven player configuration.
+- **Stage 2B pending real weak-network validation:** introduce one bounded recovery action with a cooldown and explicit fallback, only after the new classifier has been observed on a weak connection.
 - Only use adaptive quality when the upstream provides genuine multi-bitrate HLS variants. A fixed-bitrate TS stream cannot be quality-switched by the browser player alone.
 
 ### Stage 3 — resilience and recovery (not implemented)
