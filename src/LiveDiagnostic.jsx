@@ -356,7 +356,7 @@ export default function LiveDiagnostic() {
             setRecoveryStats({ state: 'STABLE', attempts: recoveryAttemptsTotal, successes: recoverySuccesses, failures: recoveryFailures, lastReason: lastRecoveryReason });
           }, 20000);
         }
-        setHealth(prev => ({ ...prev, connection: 'PASS', firstFrame: 'PASS', stability: t.rebufferCount > 0 ? 'WARNING' : 'PASS', error: '' }));
+        setHealth(prev => ({ ...prev, connection: 'PASS', firstFrame: 'PASS', stability: t.rebufferCount > 0 ? 'WARNING' : 'PASS', playingCount: prev.playingCount + 1, error: '' }));
         report('PLAYING — video frames are being presented');
       },
       waiting: () => {
