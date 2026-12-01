@@ -29,6 +29,7 @@ export default function LiveDiagnostic() {
   const [health, setHealth] = useState({ connection: 'WAITING', firstFrame: 'WAITING', stability: 'WAITING', playingCount: 0, bufferingCount: 0, stallCount: 0, error: '' });
   const [metrics, setMetrics] = useState({ videoCodec: '—', audioCodec: '—', speed: '—', readyState: '—', networkState: '—', elapsed: '—' });
   const [networkIntelligence, setNetworkIntelligence] = useState({ level: 'WAITING', averageBuffer: '—', advice: 'Waiting for playback samples…' });
+  const [recoveryStats, setRecoveryStats] = useState({ state: 'IDLE', attempts: 0, successes: 0, failures: 0, lastReason: '—' });
   const networkSamplesRef = useRef([]);
   const networkCandidateRef = useRef({ level: 'WAITING', count: 0 });
   const networkLevelRef = useRef('WAITING');
@@ -96,6 +97,20 @@ export default function LiveDiagnostic() {
     networkCandidateRef.current = { level: 'WAITING', count: 0 };
     networkLevelRef.current = 'WAITING';
     setNetworkIntelligence({ level: 'WAITING', averageBuffer: '—', advice: 'Waiting for playback samples…' });
+    let recoveryTimer = null;
+    let recoveryWatchdog = null;
+    let recoveryStableTimer = null;
+    let recoveryNeeded = false;
+    let recoveryPending = false;
+    let recoveryExhausted = false;
+    let consecutiveRecoveryAttempts = 0;
+    let recoveryAttemptsTotal = 0;
+    let recoverySuccesses = 0;
+    let recoveryFailures = 0;
+    let lastRecoveryReason = '—';
+    let playerGeneration = 0;
+    const MAX_AUTO_RECOVERIES = 5;
+    setRecoveryStats({ state: 'IDLE', attempts: 0, successes: 0, failures: 0, lastReason: '—' });
     const net = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
     setTelemetry({ startup: '—', playRatio: '—', bufferAhead: '—', bufferMin: '—', bufferMax: '—', bufferAvg: '—', lowBufferSamples: 0, rebuffering: 0, bufferingTime: '0s', playingTime: '0s', recoveryAvg: '—', recoveryMax: '—', lastRecovery: '—', network: net?.effectiveType || 'Unknown', downlink: Number.isFinite(net?.downlink) ? net.downlink + ' Mbps' : '—', rtt: Number.isFinite(net?.rtt) ? net.rtt + ' ms' : '—', saveData: net?.saveData ? 'ON' : net ? 'OFF' : 'Unavailable', session: '0s', loadTest: 'NOT RUN · 1 viewer' });
     setEvents([]);
@@ -162,6 +177,128 @@ export default function LiveDiagnostic() {
       setMetrics(prev => ({ ...prev, readyState: String(video.readyState), networkState: String(video.networkState), elapsed: Math.round(elapsed / 1000) + 's' }));
       setTelemetry(prev => ({ ...prev, startup: t.startupMs == null ? 'Waiting' : (t.startupMs / 1000).toFixed(1) + 's', playRatio: t.firstPlayAt ? Math.min(100, Math.round((t.playingMs / elapsed) * 100)) + '%' : 'Not started', bufferAhead: ahead.toFixed(1) + 's', bufferMin: t.bufferMin == null ? '—' : t.bufferMin.toFixed(1) + 's', bufferMax: t.bufferMax.toFixed(1) + 's', bufferAvg: (t.bufferSum / Math.max(1, t.bufferSamples)).toFixed(1) + 's', lowBufferSamples: t.lowBufferSamples, rebuffering: t.rebufferCount, bufferingTime: Math.round(totalBuffer / 1000) + 's', playingTime: Math.round(t.playingMs / 1000) + 's', recoveryAvg: recoveryAvg == null ? '—' : (recoveryAvg / 1000).toFixed(1) + 's', recoveryMax: t.recoveryCount ? (t.recoveryMaxMs / 1000).toFixed(1) + 's' : '—', lastRecovery: t.lastRecoveryMs == null ? '—' : (t.lastRecoveryMs / 1000).toFixed(1) + 's', session: Math.round(elapsed / 1000) + 's' }));
     };
+    const destroyCurrentMpegtsPlayer = () => {
+      playerGeneration += 1;
+      const current = engineRef.current;
+      engineRef.current = null;
+      if (current) {
+        try { current.pause(); } catch {}
+        try { current.unload(); } catch {}
+        try { current.detachMediaElement(); } catch {}
+        try { current.destroy(); } catch {}
+      }
+    };
+    const startMpegtsPlayer = (isRecovery = false) => {
+      const generation = ++playerGeneration;
+      const player = mpegts.createPlayer(
+        { type: 'mpegts', isLive: true, url },
+        { enableWorker: true, enableStashBuffer: true, stashInitialSize: 384, liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 24, liveBufferLatencyMinRemain: 6 }
+      );
+      engineRef.current = player;
+      player.on(mpegts.Events.ERROR, (type, detail, info) => {
+        if (disposed || generation !== playerGeneration) return;
+        const reason = [type, detail, info?.code, info?.msg].filter(Boolean).join(' / ');
+        setHealth(prev => ({ ...prev, connection: 'FAIL', stability: 'FAIL', error: reason }));
+        report('MPEG-TS ENGINE ERROR', reason);
+        const recoverable = /UnrecoverableEarlyEof|NetworkError|Fetch stream|Early-EOF|timeout|timed out|connection reset|socket hang up/i.test(reason);
+        if (recoverable) {
+          if (recoveryPending) {
+            recoveryPending = false;
+            recoveryFailures += 1;
+            if (recoveryWatchdog) window.clearTimeout(recoveryWatchdog);
+            recoveryWatchdog = null;
+          }
+          scheduleAutoRecovery(reason);
+        }
+      });
+      player.on(mpegts.Events.MEDIA_INFO, info => {
+        if (disposed || generation !== playerGeneration) return;
+        setMetrics(prev => ({ ...prev, videoCodec: info?.videoCodec || 'unknown', audioCodec: info?.audioCodec || 'unknown' }));
+        report('Media information received', 'video=' + (info?.videoCodec || 'unknown') + ' · audio=' + (info?.audioCodec || 'unknown'));
+      });
+      player.on(mpegts.Events.STATISTICS_INFO, info => {
+        if (disposed || generation !== playerGeneration) return;
+        setMetrics(prev => ({ ...prev, speed: Number.isFinite(info?.speed) ? info.speed.toFixed(1) + ' KB/s' : prev.speed }));
+      });
+      player.on(mpegts.Events.LOADING_COMPLETE, () => {
+        if (disposed || generation !== playerGeneration) return;
+        report('STREAM ENDED / CONNECTION CLOSED');
+        scheduleAutoRecovery('Live stream loading completed unexpectedly');
+      });
+      try {
+        player.attachMediaElement(video);
+        player.load();
+        report(isRecovery ? 'SMART RECOVERY · new stream request started' : (mode === 'aac' ? 'AAC relay request started — tap Play for sound' : 'MPEG-TS request started — tap Play for sound'), url);
+        if (isRecovery) {
+          video.play().catch(error => report('Recovery connected — tap Play if playback stays paused', error?.message || 'Playback requires a user gesture'));
+          recoveryWatchdog = window.setTimeout(() => {
+            if (!disposed && recoveryPending) {
+              recoveryPending = false;
+              recoveryFailures += 1;
+              recoveryWatchdog = null;
+              report('SMART RECOVERY ATTEMPT TIMED OUT', 'No playing event within 20 seconds; scheduling the next bounded attempt.');
+              scheduleAutoRecovery('Recovery attempt timed out after 20 seconds');
+            }
+          }, 20000);
+        }
+      } catch (error) {
+        report('MPEG-TS INITIALIZATION ERROR', error?.message);
+        if (isRecovery) scheduleAutoRecovery('Player initialization failed: ' + (error?.message || 'unknown error'));
+      }
+    };
+    const scheduleAutoRecovery = (reason, immediate = false) => {
+      recoveryNeeded = true;
+      lastRecoveryReason = String(reason || 'Stream interrupted').slice(0, 300);
+      if (disposed || mode === 'hls' || recoveryTimer || recoveryExhausted) return;
+      if (!navigator.onLine) {
+        setRecoveryStats({ state: 'WAITING_FOR_NETWORK', attempts: recoveryAttemptsTotal, successes: recoverySuccesses, failures: recoveryFailures, lastReason: lastRecoveryReason });
+        report('SMART RECOVERY WAITING FOR INTERNET', 'The device is offline. Recovery will resume when the browser reports that it is online.');
+        return;
+      }
+      if (consecutiveRecoveryAttempts >= MAX_AUTO_RECOVERIES) {
+        recoveryExhausted = true;
+        setRecoveryStats({ state: 'LIMIT_REACHED', attempts: recoveryAttemptsTotal, successes: recoverySuccesses, failures: recoveryFailures, lastReason: lastRecoveryReason });
+        setHealth(prev => ({ ...prev, connection: 'FAIL', stability: 'FAIL', error: 'Automatic recovery limit reached: ' + lastRecoveryReason }));
+        report('SMART RECOVERY LIMIT REACHED', 'Five consecutive recovery attempts were used. Use Retry channel manually after checking the connection.');
+        return;
+      }
+      consecutiveRecoveryAttempts += 1;
+      recoveryAttemptsTotal += 1;
+      recoveryPending = true;
+      const delay = immediate ? 0 : Math.min(1000 * (2 ** (consecutiveRecoveryAttempts - 1)), 12000);
+      setRecoveryStats({ state: 'RETRY_SCHEDULED', attempts: recoveryAttemptsTotal, successes: recoverySuccesses, failures: recoveryFailures, lastReason: lastRecoveryReason });
+      report('SMART RECOVERY SCHEDULED', 'Attempt ' + consecutiveRecoveryAttempts + '/' + MAX_AUTO_RECOVERIES + ' in ' + Math.round(delay / 1000) + 's · ' + lastRecoveryReason);
+      recoveryTimer = window.setTimeout(() => {
+        recoveryTimer = null;
+        if (disposed || !recoveryNeeded) return;
+        if (!navigator.onLine) {
+          setRecoveryStats({ state: 'WAITING_FOR_NETWORK', attempts: recoveryAttemptsTotal, successes: recoverySuccesses, failures: recoveryFailures, lastReason: lastRecoveryReason });
+          return;
+        }
+        if (recoveryWatchdog) window.clearTimeout(recoveryWatchdog);
+        recoveryWatchdog = null;
+        destroyCurrentMpegtsPlayer();
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        setRecoveryStats({ state: 'ATTEMPTING', attempts: recoveryAttemptsTotal, successes: recoverySuccesses, failures: recoveryFailures, lastReason: lastRecoveryReason });
+        startMpegtsPlayer(true);
+      }, delay);
+    };
+    const onNetworkOffline = () => {
+      recoveryNeeded = true;
+      if (recoveryTimer) window.clearTimeout(recoveryTimer);
+      recoveryTimer = null;
+      setRecoveryStats({ state: 'WAITING_FOR_NETWORK', attempts: recoveryAttemptsTotal, successes: recoverySuccesses, failures: recoveryFailures, lastReason: 'Browser offline event' });
+      log('NETWORK OFFLINE', 'Automatic recovery is paused until connectivity returns.');
+    };
+    const onNetworkOnline = () => {
+      log('NETWORK ONLINE', 'Internet connection restored; checking the live stream.');
+      if (recoveryNeeded) scheduleAutoRecovery('Internet connection restored', true);
+    };
+    window.addEventListener('offline', onNetworkOffline);
+    window.addEventListener('online', onNetworkOnline);
+
     const listeners = {
       loadstart: () => { setHealth(prev => ({ ...prev, connection: 'REQUEST STARTED' })); report('Browser started loading stream'); },
       loadedmetadata: () => { setHealth(prev => ({ ...prev, connection: 'PASS' })); report('Metadata received', 'duration=' + video.duration + ' · dimensions=' + video.videoWidth + '×' + video.videoHeight); },
@@ -176,7 +313,22 @@ export default function LiveDiagnostic() {
         }
         if (!t.firstPlayAt) { t.firstPlayAt = now; t.startupMs = now - startedAtRef.current; }
         t.playingSince = now; t.bufferingSince = 0; t.lastState = 'playing';
-        setHealth(prev => ({ ...prev, connection: 'PASS', firstFrame: 'PASS', playingCount: prev.playingCount + 1, stability: t.rebufferCount > 0 ? 'WARNING' : 'PASS' }));
+        if (recoveryPending) {
+          recoveryPending = false;
+          recoveryNeeded = false;
+          recoverySuccesses += 1;
+          if (recoveryWatchdog) window.clearTimeout(recoveryWatchdog);
+          recoveryWatchdog = null;
+          if (recoveryStableTimer) window.clearTimeout(recoveryStableTimer);
+          setRecoveryStats({ state: 'RECOVERED', attempts: recoveryAttemptsTotal, successes: recoverySuccesses, failures: recoveryFailures, lastReason: lastRecoveryReason });
+          report('SMART RECOVERY SUCCEEDED', 'Playback resumed after an automatic reconnect.');
+          recoveryStableTimer = window.setTimeout(() => {
+            consecutiveRecoveryAttempts = 0;
+            recoveryExhausted = false;
+            setRecoveryStats({ state: 'STABLE', attempts: recoveryAttemptsTotal, successes: recoverySuccesses, failures: recoveryFailures, lastReason: lastRecoveryReason });
+          }, 20000);
+        }
+        setHealth(prev => ({ ...prev, connection: 'PASS', firstFrame: 'PASS', stability: t.rebufferCount > 0 ? 'WARNING' : 'PASS', error: '' }));
         report('PLAYING — video frames are being presented');
       },
       waiting: () => {
@@ -198,6 +350,7 @@ export default function LiveDiagnostic() {
         const reason = e ? 'code=' + e.code + ' · message=' + e.message : 'No MediaError details';
         setHealth(prev => ({ ...prev, connection: 'FAIL', stability: 'FAIL', error: reason }));
         report('BROWSER MEDIA ERROR', reason);
+        if (e?.code === 2 || e?.code === 4) scheduleAutoRecovery('Browser media network error: ' + reason);
       }
     };
     Object.entries(listeners).forEach(([name, fn]) => video.addEventListener(name, fn));
@@ -215,27 +368,7 @@ export default function LiveDiagnostic() {
       if (!mpegts.isSupported()) {
         report('MPEG-TS NOT SUPPORTED', 'This browser does not expose the Media Source Extensions required by mpegts.js.');
       } else {
-        const player = mpegts.createPlayer(
-          { type: 'mpegts', isLive: true, url },
-          { enableWorker: true, enableStashBuffer: true, stashInitialSize: 384, liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 24, liveBufferLatencyMinRemain: 6 }
-        );
-        engineRef.current = player;
-        player.on(mpegts.Events.ERROR, (type, detail, info) => { const reason = [type, detail, info?.code, info?.msg].filter(Boolean).join(' / '); setHealth(prev => ({ ...prev, connection: 'FAIL', stability: 'FAIL', error: reason })); report('MPEG-TS ENGINE ERROR', reason); });
-        player.on(mpegts.Events.MEDIA_INFO, info => {
-          setMetrics(prev => ({ ...prev, videoCodec: info?.videoCodec || 'unknown', audioCodec: info?.audioCodec || 'unknown' }));
-          report('Media information received', 'video=' + (info?.videoCodec || 'unknown') + ' · audio=' + (info?.audioCodec || 'unknown'));
-        });
-        player.on(mpegts.Events.STATISTICS_INFO, info => {
-          setMetrics(prev => ({ ...prev, speed: Number.isFinite(info?.speed) ? info.speed.toFixed(1) + ' KB/s' : prev.speed }));
-        });
-        player.on(mpegts.Events.LOADING_COMPLETE, () => report('STREAM ENDED / CONNECTION CLOSED'));
-        try {
-          player.attachMediaElement(video);
-          player.load();
-          report(mode === 'aac' ? 'AAC relay request started — tap Play for sound' : 'MPEG-TS request started — tap Play for sound', url);
-        } catch (error) {
-          report('MPEG-TS INITIALIZATION ERROR', error?.message);
-        }
+        startMpegtsPlayer(false);
       }
     } else if (Hls.isSupported()) {
       const hls = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 30 });
@@ -259,6 +392,11 @@ export default function LiveDiagnostic() {
     return () => {
       disposed = true;
       window.clearInterval(metricTimer);
+      if (recoveryTimer) window.clearTimeout(recoveryTimer);
+      if (recoveryWatchdog) window.clearTimeout(recoveryWatchdog);
+      if (recoveryStableTimer) window.clearTimeout(recoveryStableTimer);
+      window.removeEventListener('offline', onNetworkOffline);
+      window.removeEventListener('online', onNetworkOnline);
       Object.entries(listeners).forEach(([name, fn]) => video.removeEventListener(name, fn));
       stopPlayer();
       video.pause();
@@ -305,7 +443,7 @@ export default function LiveDiagnostic() {
       testPurpose: 'Normal-connection baseline test. Do not deliberately weaken the network in this run.',
       assessment,
       channel: selected ? { name: selected.name, stream_id: selected.stream_id, category: selected.category_name || selected.category_id } : null,
-      mode, status, metrics, health, telemetry, networkIntelligence, events,
+      mode, status, metrics, health, telemetry, networkIntelligence, recovery: recoveryStats, events,
       browser: navigator.userAgent,
       timestamp: new Date().toISOString(),
       note: 'Copy this report while playback is running or just after the test. Closing the page after copying is expected and must not be counted as a playback failure.'
@@ -374,6 +512,14 @@ export default function LiveDiagnostic() {
           <div className={'lab-assessment ' + getSessionAssessment().level.toLowerCase()}><div><small>AUTOMATIC SESSION ASSESSMENT</small><strong>{getSessionAssessment().title}</strong></div><p>{getSessionAssessment().detail}</p></div>
           <div className="lab-metrics">
             {Object.entries(metrics).map(([key, value]) => <div key={key}><small>{key.replace(/[A-Z]/g, x => ' ' + x).toUpperCase()}</small><strong>{value}</strong></div>)}
+          </div>
+          <div className="lab-event-title">Smart recovery <span>Automatic reconnect diagnostics</span></div>
+          <div className="lab-health-grid">
+            <div><small>RECOVERY STATE</small><strong>{recoveryStats.state}</strong></div>
+            <div><small>AUTO RETRY ATTEMPTS</small><strong>{recoveryStats.attempts}</strong></div>
+            <div><small>SUCCESSFUL RECOVERIES</small><strong>{recoveryStats.successes}</strong></div>
+            <div><small>FAILED RECOVERY ATTEMPTS</small><strong>{recoveryStats.failures}</strong></div>
+            <div className="wide"><small>LAST RECOVERY REASON</small><strong>{recoveryStats.lastReason}</strong></div>
           </div>
           <div className="lab-event-title">Session performance <span>Live measurements</span></div>
           <div className="lab-health-grid">
