@@ -73,6 +73,22 @@ Preserve the Stage 1 player configuration unchanged as the rollback baseline:
 `liveBufferLatencyChasing: true`, `liveBufferLatencyMaxLatency: 24`,
 `liveBufferLatencyMinRemain: 6`.
 
+## Stage 2 investigation — Early EOF and relay recovery patch (2026-12-01)
+
+A later USA NewsNation AAC session exposed a real interruption:
+- Session: 687 s; startup 6.8 s; playback ratio 67%.
+- Buffer ahead: current/min 0.0 s; average 10.5 s; max 22.0 s; 222 samples below 2 s.
+- Buffering time 224 s; browser reported 3 waiting/buffering events and no long-stall event.
+- Fatal player error: `NetworkError / UnrecoverableEarlyEof / Fetch stream meet Early-EOF`.
+- Network API estimate: 4g, 1.65 Mbps, RTT 50 ms.
+- The Render AAC test relay logged FFmpeg closing with exit code 255 after 248,403,836 output bytes at 17:03:44 UTC. The earlier request had received HTTP 200 / video/mp2t. Existing relay logs did not capture the FFmpeg exit signal or clearly distinguish upstream EOF from a pipeline error, so the exact underlying trigger is not yet proven.
+
+Two isolated-branch patches were then committed:
+- `a431972355ae258ed38b3380876335deb8356495`: relay now records upstream completion/error, FFmpeg exit code and signal, output byte counts, and attempts up to six bounded upstream/FFmpeg reconnects while keeping the downstream response open. Retry delay increases to a maximum of five seconds. The existing three-stream test concurrency limit remains.
+- `c41a8e630d86ed1a0685f0d1677ff6e8633bad6f`: diagnostics now count a rebuffer episode when a post-startup buffering transition begins, even if playback never recovers; recovery timing remains recorded only when playback resumes. This prevents a fatal EOF during buffering from being reported as zero rebuffer events.
+
+**These patches are not yet considered verified.** Confirm the isolated Render deployment is live, then repeat one 10–15 minute single-viewer session and inspect relay logs. A reconnect is a bounded recovery attempt, not a guarantee of seamless playback; the stream may briefly pause while the relay reopens the live source. No production service has been changed.
+
 ## Roadmap — staged, not all enabled
 
 ### Stage 1 — measurement and baseline (current)
@@ -86,7 +102,7 @@ Preserve the Stage 1 player configuration unchanged as the rollback baseline:
 - **Stage 2B pending real weak-network validation:** introduce one bounded recovery action with a cooldown and explicit fallback, only after the new classifier has been observed on a weak connection.
 - Only use adaptive quality when the upstream provides genuine multi-bitrate HLS variants. A fixed-bitrate TS stream cannot be quality-switched by the browser player alone.
 
-### Stage 3 — resilience and recovery (not implemented)
+### Stage 3 — resilience and recovery (isolated relay patch under validation)
 - Bounded retry/reconnect policy, error classification, and safe player recovery.
 - Avoid retry storms and avoid duplicate upstream requests.
 
