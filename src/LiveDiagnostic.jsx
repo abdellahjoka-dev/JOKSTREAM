@@ -3,7 +3,6 @@ import mpegts from 'mpegts.js';
 import Hls from 'hls.js';
 import './LiveDiagnostic.css';
 
-const API = 'https://jokstream-live-test-api.abdonarjah.workers.dev';
 const PAGE_SIZE = 100;
 
 export default function LiveDiagnostic() {
@@ -12,6 +11,9 @@ export default function LiveDiagnostic() {
   const hlsRef = useRef(null);
   const startedAtRef = useRef(0);
   const [channels, setChannels] = useState([]);
+  const [allEntries, setAllEntries] = useState([]);
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [m3uUrl, setM3uUrl] = useState('');
   const [categories, setCategories] = useState([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -31,38 +33,74 @@ export default function LiveDiagnostic() {
     setEvents(prev => [{ time, message, detail: String(detail || '').slice(0, 700) }, ...prev].slice(0, 80));
   }, []);
 
-  const loadPage = useCallback(async (nextPage = 1, nextCategory = category, nextQuery = query) => {
+  const parseM3U = useCallback((text) => {
+    const lines = text.replace(/^\\uFEFF/, '').split(/\\r?\\n/);
+    const entries = [];
+    let pending = null;
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line.startsWith('#EXTINF')) {
+        const attrs = {};
+        for (const match of line.matchAll(/([\\w-]+)=("([^"]*)"|'([^']*)'|([^\\s,]*))/g)) {
+          attrs[match[1].toLowerCase()] = match[3] ?? match[4] ?? match[5] ?? '';
+        }
+        const comma = line.indexOf(',');
+        const name = comma >= 0 ? line.slice(comma + 1).trim() : (attrs['tvg-name'] || 'Channel');
+        pending = { name: attrs['tvg-name'] || name || 'Channel', stream_icon: attrs['tvg-logo'] || '', tvg_id: attrs['tvg-id'] || '', category_name: attrs['group-title'] || 'Other', url: '' };
+      } else if (pending && !line.startsWith('#')) {
+        if (/^https?:\\/\\//i.test(line)) {
+          pending.url = line;
+          pending.stream_id = pending.tvg_id || 'm3u-' + entries.length;
+          entries.push(pending);
+        }
+        pending = null;
+      }
+    }
+    return entries;
+  }, []);
+
+  const loadPage = useCallback(async (nextPage = 1, nextCategory = category, nextQuery = query, forceReload = false) => {
     setLoading(true);
     setCatalogError('');
     try {
-      const url = new URL(API + '/api/catalog');
-      url.searchParams.set('kind', 'live');
-      url.searchParams.set('page', String(nextPage));
-      url.searchParams.set('limit', String(PAGE_SIZE));
-      if (nextCategory) url.searchParams.set('category_id', nextCategory);
-      if (nextQuery.trim()) url.searchParams.set('q', nextQuery.trim());
-      const started = performance.now();
-      const response = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' });
-      const elapsed = Math.round(performance.now() - started);
-      const data = await response.json();
-      log('Catalog request', 'HTTP ' + response.status + ' · ' + elapsed + ' ms · page ' + nextPage);
-      if (!response.ok || data.ok === false || !Array.isArray(data.items)) throw new Error(data.error || 'Invalid catalog response');
-      setChannels(data.items);
-      setCategories(Array.isArray(data.categories) ? data.categories : []);
-      setPage(Number(data.page || nextPage));
-      setTotal(Number(data.total || 0));
-      if (!data.items.length) setCatalogError('No channels returned for this filter.');
+      let entries = allEntries;
+      if (forceReload || !entries.length || sourceUrl !== m3uUrl) {
+        if (!m3uUrl.trim()) throw new Error('Paste your subscription M3U URL first.');
+        const started = performance.now();
+        const response = await fetch(m3uUrl.trim(), { method: 'GET', mode: 'cors', headers: { Accept: 'application/vnd.apple.mpegurl, audio/x-mpegurl, text/plain, */*' }, cache: 'no-store' });
+        const elapsed = Math.round(performance.now() - started);
+        if (!response.ok) throw new Error('M3U request failed: HTTP ' + response.status);
+        const playlist = await response.text();
+        entries = parseM3U(playlist);
+        log('Direct M3U request', 'HTTP ' + response.status + ' · ' + elapsed + ' ms · ' + playlist.length.toLocaleString() + ' characters · ' + entries.length.toLocaleString() + ' channels');
+        if (!entries.length) throw new Error('The M3U response contains no readable #EXTINF channel entries.');
+        setAllEntries(entries);
+        setSourceUrl(m3uUrl);
+      }
+      const normalizedQuery = nextQuery.trim().toLowerCase();
+      const filtered = entries.filter(item =>
+        (!nextCategory || item.category_name === nextCategory) &&
+        (!normalizedQuery || item.name.toLowerCase().includes(normalizedQuery))
+      );
+      const nextTotal = filtered.length;
+      const start = (nextPage - 1) * PAGE_SIZE;
+      setChannels(filtered.slice(start, start + PAGE_SIZE));
+      setCategories([...new Set(entries.map(item => item.category_name).filter(Boolean))].sort().map((name, index) => ({ category_id: name, category_name: name })));
+      setPage(nextPage);
+      setTotal(nextTotal);
+      if (!filtered.length) setCatalogError('No channels returned for this filter.');
     } catch (error) {
-      setCatalogError(error?.message || 'Catalog request failed');
-      log('Catalog error', error?.message || error);
+      setCatalogError(error?.message || 'Direct M3U request failed');
+      log('Direct M3U error', error?.message || error);
     } finally {
       setLoading(false);
     }
-  }, [category, query, log]);
+  }, [category, query, log, allEntries, sourceUrl, m3uUrl, parseM3U]);
 
   useEffect(() => {
     document.title = 'JOKSTREAM · Live Player Lab';
-    loadPage(1, '', '');
+    // The user supplies the subscription URL directly in this isolated test page.
   }, []);
 
   const stopPlayer = useCallback(() => {
@@ -81,16 +119,13 @@ export default function LiveDiagnostic() {
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !selected?.stream_id) return undefined;
+    if (!video || !selected?.url) return undefined;
     let disposed = false;
     startedAtRef.current = performance.now();
     setEvents([]);
     setMetrics({ videoCodec: '—', audioCodec: '—', speed: '—', buffered: '—', readyState: '0', networkState: '0', elapsed: '0s' });
-    setStatus('Starting ' + (mode === 'ts' ? 'MPEG-TS' : mode === 'aac' ? 'AAC audio conversion' : 'HLS') + ' playback…');
-    const extension = mode === 'hls' ? 'm3u8' : 'ts';
-    const url = mode === 'aac'
-      ? 'https://jokstream-live-test-audio.onrender.com/audio/live/' + encodeURIComponent(selected.stream_id) + '.ts'
-      : API + '/stream/live/' + encodeURIComponent(selected.stream_id) + '.' + extension;
+    setStatus('Starting direct provider ' + (mode === 'ts' ? 'MPEG-TS' : 'HLS') + ' playback…');
+    const url = selected.url;
     const report = (message, detail = '') => {
       if (disposed) return;
       setStatus(message);
@@ -133,7 +168,7 @@ export default function LiveDiagnostic() {
     video.autoplay = false;
     video.load();
 
-    if (mode !== 'hls') {
+    if (mode === 'ts') {
       if (!mpegts.isSupported()) {
         report('MPEG-TS NOT SUPPORTED', 'This browser does not expose the Media Source Extensions required by mpegts.js.');
       } else {
@@ -154,7 +189,7 @@ export default function LiveDiagnostic() {
         try {
           player.attachMediaElement(video);
           player.load();
-          report(mode === 'aac' ? 'AAC relay request started — tap Play for sound' : 'MPEG-TS request started — tap Play for sound', url);
+          report('Direct provider MPEG-TS request started — tap Play for sound');
         } catch (error) {
           report('MPEG-TS INITIALIZATION ERROR', error?.message);
         }
@@ -169,11 +204,11 @@ export default function LiveDiagnostic() {
       hls.on(Hls.Events.ERROR, (_, data) => report('HLS ENGINE ERROR', 'type=' + data.type + ' · details=' + data.details + ' · fatal=' + data.fatal + ' · response=' + (data.response?.code || 'n/a') + ' · ' + (data.reason || '')));
       hls.loadSource(url);
       hls.attachMedia(video);
-      report('HLS request started', url);
+      report('Direct provider HLS request started');
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = url;
       video.play().catch(error => report('Autoplay blocked — tap Play', error?.message));
-      report('Using native HLS playback', url);
+      report('Using native provider HLS playback');
     } else {
       report('HLS NOT SUPPORTED', 'Neither hls.js nor native HLS is available in this browser.');
     }
@@ -194,7 +229,7 @@ export default function LiveDiagnostic() {
   const chooseChannel = channel => {
     setSelected(channel);
     setStatus('Selected ' + (channel.name || channel.title || 'channel'));
-    log('Channel selected', 'M3U stream_id=' + channel.stream_id + ' · category=' + (channel.category_name || channel.category_id || '—'));
+    log('Channel selected', 'M3U entry=' + channel.stream_id + ' · category=' + (channel.category_name || '—'));
   };
   const copyDiagnostics = () => {
     const report = {
@@ -214,10 +249,9 @@ export default function LiveDiagnostic() {
       </header>
       <section className="lab-player-card">
         <div className="lab-player-top">
-          <div><span className="lab-eyebrow">LIVE DIAGNOSTIC PLAYER</span><h1>{selected?.name || 'Select a channel'}</h1><p>{selected ? 'M3U ID: ' + selected.stream_id + ' · ' + (selected.category_name || 'Live') : 'The original M3U channel IDs are used for playback.'}</p></div>
+          <div><span className="lab-eyebrow">LIVE DIAGNOSTIC PLAYER</span><h1>{selected?.name || 'Select a channel'}</h1><p>{selected ? 'M3U ID: ' + selected.stream_id + ' · ' + (selected.category_name || 'Live') : 'The selected channel is played using its original URL from your M3U playlist.'}</p></div>
           <div className="lab-mode">
             <button className={mode === 'ts' ? 'active' : ''} onClick={() => setMode('ts')}>Direct TS</button>
-            <button className={mode === 'aac' ? 'active' : ''} onClick={() => setMode('aac')}>AAC audio</button>
             <button className={mode === 'hls' ? 'active' : ''} onClick={() => setMode('hls')}>HLS</button>
           </div>
         </div>
@@ -227,11 +261,16 @@ export default function LiveDiagnostic() {
       </section>
       <section className="lab-grid">
         <div className="lab-panel">
-          <div className="lab-panel-head"><div><span className="lab-eyebrow">M3U CHANNEL LIST</span><h2>Channels <small>{total.toLocaleString()}</small></h2></div><button onClick={() => loadPage(1, category, query)} disabled={loading}>↻ Refresh</button></div>
+          <div className="lab-panel-head"><div><span className="lab-eyebrow">DIRECT M3U CHANNEL LIST</span><h2>Channels <small>{total.toLocaleString()}</small></h2></div><button onClick={() => loadPage(1, category, query)} disabled={loading}>↻ Refresh</button></div>
+          <form className="lab-source-form" onSubmit={e => { e.preventDefault(); setAllEntries([]); setSourceUrl(''); loadPage(1, '', '', true); }}>
+            <label htmlFor="direct-m3u-url">Your subscription M3U URL</label>
+            <div className="lab-source-row"><input id="direct-m3u-url" type="url" inputMode="url" autoComplete="off" value={m3uUrl} onChange={e => setM3uUrl(e.target.value)} placeholder="https://provider.example/get.php?..." required /><button type="submit" disabled={loading || !m3uUrl.trim()}>{loading ? 'Connecting…' : 'Connect directly'}</button></div>
+            <small>Fetched by this browser only. The URL is not sent to JOKSTREAM servers or saved in this project.</small>
+          </form>
           <div className="lab-filters">
             <input value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => e.key === 'Enter' && loadPage(1, category, query)} placeholder="Search channel name…" />
             <select value={category} onChange={e => { setCategory(e.target.value); loadPage(1, e.target.value, query); }}><option value="">All playlists / groups</option>{categories.map((c, i) => <option key={c.category_id || i} value={c.category_id}>{c.category_name || c.name}</option>)}</select>
-            <button onClick={() => loadPage(1, category, query)} disabled={loading}>Search</button>
+            <button onClick={() => loadPage(1, category, query)} disabled={loading || !allEntries.length}>Search</button>
           </div>
           {catalogError && <div className="lab-error">{catalogError}</div>}
           <div className="lab-channel-list">
@@ -251,7 +290,7 @@ export default function LiveDiagnostic() {
           </div>
           <div className="lab-event-title">Event timeline <span>{events.length} events</span></div>
           <div className="lab-event-list">{events.map((event, i) => <div className="lab-event" key={i}><time>{event.time}</time><strong>{event.message}</strong>{event.detail && <small>{event.detail}</small>}</div>)}{!events.length && <div className="lab-empty">Player events will appear here.</div>}</div>
-          <p className="lab-note">This page records browser/player events only. It never displays provider credentials or raw upstream stream URLs.</p>
+          <p className="lab-note">Direct browser test: the M3U playlist and channel streams are requested from your provider without the JOKSTREAM API or AAC relay. The provider must allow browser CORS requests. Your M3U URL and stream links are not included in diagnostics.</p>
         </div>
       </section>
       <footer className="lab-footer">Separate test page · Main JOKSTREAM pages are unchanged</footer>
