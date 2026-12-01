@@ -43,6 +43,36 @@ If the telemetry patch causes a regression:
 
 The baseline settings above are the recovery starting point. Do not blindly increase stash or latency values; change one variable at a time and retain the test report for each run.
 
+## Stage 1 — verified telemetry results (2026-12-01)
+
+The telemetry build was verified live on Render:
+- Deployment: `dep-dc7f6ct9el5s73db26ag`
+- Commit: `0626486c2c386a4c20600b49b7d3f15b154e4167`
+- Status: `live`
+
+Two real single-viewer AAC sessions were reported from this exact build:
+
+### USA NewsNation — stream ID 1
+- Session: 333 s; startup: 4.9 s; playback ratio: 99%.
+- Buffer ahead: current 17.3 s; min 1.8 s; average 16.1 s; max 22.3 s.
+- Rebuffer events: 0; buffering time: 3 s (startup); stalls: 0; fatal errors: 0.
+- Network API: 4g, estimated downlink 5.6 Mbps, RTT 150 ms, Data Saver off.
+- One sample fell below 2 s, without a playback interruption.
+
+### USA C-SPAN — stream ID 2
+- Session: 150 s; startup: 6.9 s; playback ratio: 95%.
+- Buffer ahead: current 20.1 s; min 5.1 s; average 19.2 s; max 23.3 s.
+- Rebuffer events: 0; buffering time: 0 s; stalls: 0; fatal errors: 0.
+- Network API: 4g, estimated downlink 5.6 Mbps, RTT 150 ms, Data Saver off.
+
+### Stage 1 verdict
+**PASS for the tested single-viewer playback and telemetry baseline.** Both channels played successfully with no rebuffering or stalls. These sessions do not prove weak-network performance or multi-viewer capacity. The 20-minute extended run and weak-network run remain optional further validation; no claim of large-scale capacity is made.
+
+Preserve the Stage 1 player configuration unchanged as the rollback baseline:
+`enableWorker: true`, `enableStashBuffer: true`, `stashInitialSize: 384`,
+`liveBufferLatencyChasing: true`, `liveBufferLatencyMaxLatency: 24`,
+`liveBufferLatencyMinRemain: 6`.
+
 ## Roadmap — staged, not all enabled
 
 ### Stage 1 — measurement and baseline (current)
