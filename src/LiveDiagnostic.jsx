@@ -174,7 +174,6 @@ export default function LiveDiagnostic() {
           t.bufferingMs += recoveredMs;
           if (wasRebuffering) { t.recoveryCount += 1; t.recoverySumMs += recoveredMs; t.recoveryMaxMs = Math.max(t.recoveryMaxMs, recoveredMs); t.lastRecoveryMs = recoveredMs; }
         }
-        if (wasRebuffering) t.rebufferCount += 1;
         if (!t.firstPlayAt) { t.firstPlayAt = now; t.startupMs = now - startedAtRef.current; }
         t.playingSince = now; t.bufferingSince = 0; t.lastState = 'playing';
         setHealth(prev => ({ ...prev, connection: 'PASS', firstFrame: 'PASS', playingCount: prev.playingCount + 1, stability: t.rebufferCount > 0 ? 'WARNING' : 'PASS' }));
@@ -183,7 +182,10 @@ export default function LiveDiagnostic() {
       waiting: () => {
         const now = performance.now(), t = telemetryRef.current;
         if (t.lastState === 'playing' && t.playingSince) t.playingMs += now - t.playingSince;
-        if (t.lastState !== 'buffering') t.bufferingSince = now;
+        if (t.lastState !== 'buffering') {
+          t.bufferingSince = now;
+          if (t.firstPlayAt) t.rebufferCount += 1;
+        }
         t.playingSince = 0; t.lastState = 'buffering';
         setHealth(prev => ({ ...prev, bufferingCount: prev.bufferingCount + 1, stability: 'WARNING' }));
         report('BUFFERING — waiting for media data', 'Playback buffer is temporarily empty; check buffer depth and transfer speed.');
