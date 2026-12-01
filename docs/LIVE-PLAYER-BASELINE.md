@@ -211,3 +211,43 @@ Important limitations:
 6. Only after the normal two-viewer run is clean, repeat in weak signal conditions. Do not deliberately disconnect Wi-Fi during this first shared run.
 
 **Verification status:** code committed to the isolated branch; Render deployment/build and runtime recovery behavior still require confirmation. No changes to `main`, production Workers, `jokflix`, `jokstream-api`, or production AAC relay.
+
+## Stage 3A — Smart Recovery validation across Spain and Morocco (2026-12-01)
+
+Two separate device-local reports were supplied for the same beIN Sports 1 FHD channel (stream ID 13054), AAC relay mode, H.265/HEVC video and AAC audio. The user clarified that one viewer was in Spain and the other in Morocco.
+
+### Spain session — 647 seconds
+- Report timestamp: 2026-12-01T21:14:30.258Z.
+- Assessment: GOOD; playback ratio 100%; startup 3.2 s.
+- Buffer ahead: current 15.9 s; min 5.0 s; average 15.3 s; max 19.0 s.
+- Rebuffering: 0; buffering time 2 s (startup); stalls 0; fatal errors 0.
+- Recovery attempts/successes/failures: 0 / 0 / 0.
+- Browser network estimate: 4g, downlink 1.55 Mbps, RTT 150 ms.
+
+### Morocco session — 583 seconds
+- Report timestamp: 2026-12-01T20:53:19.467Z.
+- Assessment: CHECK; playback ratio 67%; startup 98.9 s.
+- Buffer ahead: current 6.7 s; min 0.1 s; average 11.0 s; max 33.2 s.
+- Rebuffering: 21; buffering time 110 s; stalls 0.
+- Fatal transport error: `NetworkError / UnrecoverableEarlyEof / Fetch stream meet Early-EOF`.
+- Smart Recovery: 1 attempt, 1 success, 0 failures; playback resumed after the reconnect, but short buffering events continued.
+- Browser network estimate: 4g, downlink 1.75 Mbps, RTT 200 ms.
+
+### Interpretation and test validity
+- Smart Recovery completed one successful reconnect after an Early-EOF error on the Morocco session. This validates the basic recovery path for one observed failure, not uninterrupted playback.
+- The Spain session demonstrates stable playback of the same HEVC/AAC channel on a separate network/device.
+- The report timestamps differ by about 21 minutes, so these two reports are **not evidence of simultaneous two-viewer load**. Treat them as separate geographic/device observations, not a concurrency test.
+- The difference is consistent with a network-path, device, or decoding compatibility issue, but these reports alone cannot distinguish those causes. Browser-reported downlink is an estimate, not a sustained throughput measurement.
+- The network-intelligence panel reported GOOD at the end of the Morocco session despite 21 rebuffer events and 97 low-buffer samples. This reveals a diagnostics gap: the rolling short-window label can look healthy after a bad earlier period. Do not use that label alone to assess the whole session.
+
+**Stage 3A verdict: PARTIAL PASS.** The bounded fatal-error recovery path succeeded once. The weak-network experience remains degraded and needs a separate resilience improvement and validation. No production service was changed.
+
+## Stage 3B — weak-network resilience (planned; not implemented)
+Priorities before any player intervention:
+1. Improve session-level degradation classification so repeated rebuffering and low-buffer samples cannot be hidden by a healthy final 12-second window.
+2. Distinguish transient self-recovered buffering from fatal transport errors and sustained stalls; do not restart the player for every short `waiting` event.
+3. Add a conservative, cooldown-protected recovery policy only when measurements show sustained starvation or a fatal stream failure. Keep the existing five-attempt ceiling and online/offline pause.
+4. Preserve the known-good mpegts.js configuration until a one-variable experiment demonstrates a measurable benefit on a weak connection.
+5. Re-test on the same device/network/channel before comparing changes; then run a separately labeled simultaneous two-viewer test if needed.
+
+Limitations: a fixed-bitrate MPEG-TS stream cannot be downshifted by the browser. Genuine quality adaptation requires upstream multi-variant HLS or a separately engineered lower-bitrate rendition. Do not claim that a client-side player can create adaptive quality from a single fixed-bitrate TS source.
