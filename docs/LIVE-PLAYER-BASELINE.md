@@ -293,3 +293,20 @@ The isolated AAC/MPEG-TS player now has a conservative intervention for sustaine
 ### P2P architecture gate (future Stage 6)
 
 P2P remains deferred until the single-viewer weak-network and recovery stages pass. The intended design is optional peer assistance for compatible viewers, with direct CDN/Worker/relay delivery always available as fallback. More viewers only increase useful peer capacity when peers can upload, share the same stream/segment representation, and have compatible network/NAT conditions. A peer mesh can otherwise add overhead or make playback worse. Validate first with synthetic streams and controlled peers; never load-test the real IPTV provider without an agreed safe limit.
+
+
+### Stage 3C follow-up — continued starvation observation (2026-12-01)
+
+Code commit: `2fabd42596f1031f1f0c33990a39adce2a956de4`
+
+A review found a gap in the first guard: if the 15-second check found more than 0.5 seconds of buffered media, it correctly avoided reconnecting but stopped checking. If that remaining buffer drained while the same `waiting` episode continued, no second check was armed.
+
+The guard now:
+- Checks again every 5 seconds during the same uninterrupted buffering episode while more than 0.5 seconds remains buffered.
+- Triggers the existing bounded recovery only after the wait has lasted at least 15 seconds and buffer-ahead is at most 0.5 seconds.
+- Stops rechecking when playback resumes, the video is paused, or another recovery is pending.
+- Keeps the existing maximum of two starvation interventions, 60-second cooldown, and five-consecutive-recovery ceiling.
+
+This is a targeted fix; it does not change the stream URL, relay, player configuration, API, or production services.
+
+**Verification status:** code committed to the isolated branch. Render's latest confirmed live deployment is still the earlier Stage 3C build; the follow-up commit has not yet been deployed or build-verified. After deploying the latest branch commit, perform the ordinary 10–15 minute session. The guard can be considered validated only when a controlled/synthetic test or a naturally occurring sustained-wait event confirms the recheck and intervention paths. Do not deliberately disconnect the provider or force repeated failures.
