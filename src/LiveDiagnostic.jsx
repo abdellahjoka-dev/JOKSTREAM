@@ -30,6 +30,7 @@ export default function LiveDiagnostic() {
   const [metrics, setMetrics] = useState({ videoCodec: '—', audioCodec: '—', speed: '—', readyState: '—', networkState: '—', elapsed: '—' });
   const [networkIntelligence, setNetworkIntelligence] = useState({ level: 'WAITING', averageBuffer: '—', advice: 'Waiting for playback samples…' });
   const [recoveryStats, setRecoveryStats] = useState({ state: 'IDLE', attempts: 0, successes: 0, failures: 0, lastReason: '—' });
+  const [starvationStats, setStarvationStats] = useState({ interventions: 0, max: 2, cooldownSeconds: 60, lastTrigger: '—' });
   const networkSamplesRef = useRef([]);
   const networkCandidateRef = useRef({ level: 'WAITING', count: 0 });
   const networkLevelRef = useRef('WAITING');
@@ -110,6 +111,13 @@ export default function LiveDiagnostic() {
     let lastRecoveryReason = '—';
     let playerGeneration = 0;
     const MAX_AUTO_RECOVERIES = 5;
+    const STARVATION_WAIT_MS = 15000;
+    const STARVATION_COOLDOWN_MS = 60000;
+    const MAX_STARVATION_INTERVENTIONS = 2;
+    let starvationTimer = null;
+    let lastStarvationRecoveryAt = 0;
+    let starvationInterventions = 0;
+    setStarvationStats({ interventions: 0, max: MAX_STARVATION_INTERVENTIONS, cooldownSeconds: STARVATION_COOLDOWN_MS / 1000, lastTrigger: '—' });
     setRecoveryStats({ state: 'IDLE', attempts: 0, successes: 0, failures: 0, lastReason: '—' });
     const net = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
     setTelemetry({ startup: '—', playRatio: '—', bufferAhead: '—', bufferMin: '—', bufferMax: '—', bufferAvg: '—', lowBufferSamples: 0, rebuffering: 0, bufferingTime: '0s', playingTime: '0s', recoveryAvg: '—', recoveryMax: '—', lastRecovery: '—', network: net?.effectiveType || 'Unknown', downlink: Number.isFinite(net?.downlink) ? net.downlink + ' Mbps' : '—', rtt: Number.isFinite(net?.rtt) ? net.rtt + ' ms' : '—', saveData: net?.saveData ? 'ON' : net ? 'OFF' : 'Unavailable', session: '0s', loadTest: 'NOT RUN · viewer count not verified' });
@@ -332,6 +340,7 @@ export default function LiveDiagnostic() {
       loadedmetadata: () => { setHealth(prev => ({ ...prev, connection: 'PASS' })); report('Metadata received', 'duration=' + video.duration + ' · dimensions=' + video.videoWidth + '×' + video.videoHeight); },
       canplay: () => report('Player can start playback'),
       playing: () => {
+        if (starvationTimer) { window.clearTimeout(starvationTimer); starvationTimer = null; }
         const now = performance.now(), t = telemetryRef.current;
         const wasRebuffering = Boolean(t.firstPlayAt && t.lastState === 'buffering' && t.bufferingSince);
         if (t.lastState === 'buffering' && t.bufferingSince) {
@@ -369,6 +378,36 @@ export default function LiveDiagnostic() {
         t.playingSince = 0; t.lastState = 'buffering';
         setHealth(prev => ({ ...prev, bufferingCount: prev.bufferingCount + 1, stability: 'WARNING' }));
         report('BUFFERING — waiting for media data', 'Playback buffer is temporarily empty; check buffer depth and transfer speed.');
+        if (t.firstPlayAt && !video.paused && !starvationTimer && !recoveryPending) {
+          starvationTimer = window.setTimeout(() => {
+            starvationTimer = null;
+            if (disposed || video.paused || recoveryPending || recoveryTimer || recoveryExhausted) return;
+            const current = telemetryRef.current;
+            const waitingForMs = current.bufferingSince ? performance.now() - current.bufferingSince : 0;
+            let ahead = 0;
+            for (let i = 0; i < video.buffered.length; i++) {
+              if (video.currentTime >= video.buffered.start(i) && video.currentTime <= video.buffered.end(i)) { ahead = video.buffered.end(i) - video.currentTime; break; }
+            }
+            if (waitingForMs < STARVATION_WAIT_MS || ahead > 0.5) {
+              log('STARVATION WATCHDOG · no reconnect', 'Waiting=' + Math.round(waitingForMs / 1000) + 's · bufferAhead=' + ahead.toFixed(1) + 's. The stream still has data or the wait was not sustained.');
+              return;
+            }
+            if (starvationInterventions >= MAX_STARVATION_INTERVENTIONS) {
+              log('STARVATION INTERVENTION LIMIT', 'Maximum ' + MAX_STARVATION_INTERVENTIONS + ' starvation-triggered reconnects reached for this session.');
+              return;
+            }
+            const sinceLast = Date.now() - lastStarvationRecoveryAt;
+            if (lastStarvationRecoveryAt && sinceLast < STARVATION_COOLDOWN_MS) {
+              log('STARVATION COOLDOWN · no reconnect', 'A previous starvation intervention was less than ' + (STARVATION_COOLDOWN_MS / 1000) + 's ago.');
+              return;
+            }
+            starvationInterventions += 1;
+            lastStarvationRecoveryAt = Date.now();
+            setStarvationStats({ interventions: starvationInterventions, max: MAX_STARVATION_INTERVENTIONS, cooldownSeconds: STARVATION_COOLDOWN_MS / 1000, lastTrigger: 'Sustained waiting ' + Math.round(waitingForMs / 1000) + 's · buffer ' + ahead.toFixed(1) + 's' });
+            report('SMART STARVATION INTERVENTION', 'Sustained buffering for ' + Math.round(waitingForMs / 1000) + 's with only ' + ahead.toFixed(1) + 's buffered. Starting one cooldown-protected recovery.');
+            scheduleAutoRecovery('Sustained buffer starvation: waiting ' + Math.round(waitingForMs / 1000) + 's, buffer ' + ahead.toFixed(1) + 's');
+          }, STARVATION_WAIT_MS);
+        }
       },
       stalled: () => { setHealth(prev => ({ ...prev, stallCount: prev.stallCount + 1, stability: 'WARNING' })); report('NETWORK STALLED — browser is waiting for data', 'Possible upstream/network delay; compare with transfer speed and buffer metrics.'); },
       suspend: () => log('Browser suspended loading'),
@@ -421,6 +460,7 @@ export default function LiveDiagnostic() {
       disposed = true;
       window.clearInterval(metricTimer);
       if (recoveryTimer) window.clearTimeout(recoveryTimer);
+      if (starvationTimer) window.clearTimeout(starvationTimer);
       if (recoveryWatchdog) window.clearTimeout(recoveryWatchdog);
       if (recoveryStableTimer) window.clearTimeout(recoveryStableTimer);
       window.removeEventListener('offline', onNetworkOffline);
@@ -472,7 +512,7 @@ export default function LiveDiagnostic() {
       reportScope: 'This report covers this browser/device only. Other viewers must share their own report; no remote device telemetry is collected automatically.',
       assessment,
       channel: selected ? { name: selected.name, stream_id: selected.stream_id, category: selected.category_name || selected.category_id } : null,
-      mode, status, metrics, health, telemetry, networkIntelligence, recovery: recoveryStats, events,
+      mode, status, metrics, health, telemetry, networkIntelligence, recovery: recoveryStats, starvation: starvationStats, events,
       browser: navigator.userAgent,
       timestamp: new Date().toISOString(),
       note: 'Copy this report while playback is running or just after the test. Closing the page after copying is expected and must not be counted as a playback failure.'
@@ -549,6 +589,12 @@ export default function LiveDiagnostic() {
             <div><small>SUCCESSFUL RECOVERIES</small><strong>{recoveryStats.successes}</strong></div>
             <div><small>FAILED RECOVERY ATTEMPTS</small><strong>{recoveryStats.failures}</strong></div>
             <div className="wide"><small>LAST RECOVERY REASON</small><strong>{recoveryStats.lastReason}</strong></div>
+          </div>
+          <div className="lab-event-title">Smart starvation guard <span>Stage 3C · bounded intervention</span></div>
+          <div className="lab-health-grid">
+            <div><small>STARVATION RECONNECTS</small><strong>{starvationStats.interventions} / {starvationStats.max}</strong></div>
+            <div><small>COOLDOWN</small><strong>{starvationStats.cooldownSeconds}s</strong></div>
+            <div className="wide"><small>LAST TRIGGER</small><strong>{starvationStats.lastTrigger}</strong></div>
           </div>
           <div className="lab-event-title">Session performance <span>Live measurements</span></div>
           <div className="lab-health-grid">
