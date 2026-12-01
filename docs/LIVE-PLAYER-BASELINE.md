@@ -262,3 +262,34 @@ Next, after deployment/build verification:
 3. Preserve the known-good mpegts.js configuration until a one-variable experiment demonstrates a measurable benefit on a weak connection.
 
 Limitations: a fixed-bitrate MPEG-TS stream cannot be downshifted by the browser. Genuine quality adaptation requires upstream multi-variant HLS or a separately engineered lower-bitrate rendition. Do not claim that a client-side player can create adaptive quality from a single fixed-bitrate TS source.
+
+
+## Stage 3C — sustained-starvation guard (implementation committed; deployment/runtime validation pending)
+
+Code commit: `b8ec5769d7d765618a5e7f31a6e27dcf90bcc91a`  
+File: `src/LiveDiagnostic.jsx`
+
+The isolated AAC/MPEG-TS player now has a conservative intervention for sustained buffer starvation, in addition to the existing fatal-error Smart Recovery:
+
+- It only arms after the stream has played at least once; initial startup is not treated as starvation.
+- It waits for 15 continuous seconds in the browser's `waiting` state.
+- At the end of the wait, it checks that the video is still unpaused and the current buffer-ahead is at most 0.5 seconds.
+- If the buffer has recovered above that threshold, it records a watchdog observation and does not reconnect.
+- If starvation is confirmed, it reuses the existing bounded Smart Recovery controller rather than creating a second retry mechanism.
+- Starvation-triggered reconnects are limited to 2 per session with a 60-second cooldown. The existing overall five-consecutive-recovery ceiling remains in force.
+- The diagnostic panel and copied report include starvation intervention count, cooldown, and last trigger.
+- Brief waiting events are not restarted. No bitrate, stash-buffer, stream URL, relay, API, or production setting is changed.
+
+### Stage 3C validation protocol
+
+1. Confirm the isolated Render service is serving this commit and the build is successful.
+2. On the same device, test USA NewsNation in AAC mode under a weak-but-usable Wi-Fi signal for 10–15 minutes.
+3. Do not deliberately disconnect the internet; a total outage cannot sustain a live stream.
+4. Send the full report. Check whether starvation interventions remain at zero during brief waits, and whether a sustained wait triggers at most one reconnect.
+5. Repeat once only if the first run shows a sustained-starvation trigger. Do not run repeated tests against the provider to force failures.
+
+**Current status:** implementation is committed to `live-player-isolated-test`; no local build or browser validation has been run for this commit. Render deployment/build is not yet verified. Do not treat Stage 3C as passed until the latest commit is Live and the runtime test confirms the behavior.
+
+### P2P architecture gate (future Stage 6)
+
+P2P remains deferred until the single-viewer weak-network and recovery stages pass. The intended design is optional peer assistance for compatible viewers, with direct CDN/Worker/relay delivery always available as fallback. More viewers only increase useful peer capacity when peers can upload, share the same stream/segment representation, and have compatible network/NAT conditions. A peer mesh can otherwise add overhead or make playback worse. Validate first with synthetic streams and controlled peers; never load-test the real IPTV provider without an agreed safe limit.
