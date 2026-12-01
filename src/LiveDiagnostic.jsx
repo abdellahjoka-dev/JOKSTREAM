@@ -105,8 +105,6 @@ export default function LiveDiagnostic() {
     };
     const updateVideoMetrics = () => {
       if (disposed) return;
-      const ranges = [];
-      for (let i = 0; i < video.buffered.length; i++) ranges.push(video.buffered.end(i).toFixed(1) + 's');
       const now = performance.now();
       const t = telemetryRef.current;
       if (t.lastState === 'playing' && t.playingSince) { t.playingMs += Math.max(0, now - t.playingSince); t.playingSince = now; }
