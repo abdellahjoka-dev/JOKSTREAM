@@ -38,6 +38,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(503, { 'Retry-After': '5', 'Content-Type': 'text/plain' }); return res.end('Audio relay is at its test concurrency limit');
   }
 
+  console.log('[relay] incoming stream request', { id: match[1], origin: req.headers.origin, activeStreams });
   activeStreams++;
   let released = false;
   let child;
@@ -57,8 +58,10 @@ const server = http.createServer(async (req, res) => {
       headers: { Accept: '*/*' },
       signal: controller.signal
     });
+    console.log('[relay] upstream response', { id: match[1], status: upstream.status, contentType: upstream.headers.get('content-type') || '' });
     if (!upstream.ok || !upstream.body) {
       const detail = upstream.status + ' ' + upstream.statusText;
+      console.error('[relay] upstream rejected stream', { id: match[1], detail });
       res.writeHead(upstream.status || 502, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
       res.end('Upstream stream unavailable: ' + detail);
       release();
@@ -78,7 +81,9 @@ const server = http.createServer(async (req, res) => {
     ], { stdio: ['pipe', 'pipe', 'pipe'] });
 
     let stderr = '';
+    let outputBytes = 0;
     child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-1800); });
+    child.stdout.on('data', chunk => { outputBytes += chunk.length; });
     child.stdin.on('error', error => {
       if (!controller.signal.aborted && error?.code !== 'EPIPE') {
         console.error('FFmpeg input error:', error?.message || error);
@@ -90,10 +95,12 @@ const server = http.createServer(async (req, res) => {
       }
     });
     child.on('error', error => {
+      console.error('[relay] ffmpeg process error', { id: match[1], error: error?.message || String(error) });
       if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'text/plain' }); res.end('FFmpeg start failed'); }
       release();
     });
     child.on('close', code => {
+      console.log('[relay] ffmpeg closed', { id: match[1], code, outputBytes, stderr });
       if (code !== 0 && !res.writableEnded) {
         if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain' });
         res.end();
@@ -110,12 +117,14 @@ const server = http.createServer(async (req, res) => {
     const upstreamStream = Readable.fromWeb(upstream.body);
     pipeline(upstreamStream, child.stdin).catch(error => {
       if (!controller.signal.aborted && error?.code !== 'EPIPE') {
+        console.error('[relay] upstream pipeline failed', { id: match[1], error: error?.message || String(error) });
         console.error('Upstream-to-FFmpeg pipeline error:', error?.message || error);
         if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain' });
         if (!res.destroyed && !res.writableEnded) res.end();
       }
     });
   } catch (error) {
+    console.error('[relay] request failed', { id: match[1], error: error?.message || String(error) });
     if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'text/plain' }); res.end('Audio relay error'); }
     release();
   }
