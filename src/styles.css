@@ -9,3 +9,10 @@
 @media(max-width:900px){.channel-list{max-height:220px}}
 
 .channel-progress{color:#999;font-size:10px;padding:0 2px 8px;line-height:1.4}.channel-empty{color:#999;text-align:center;font-size:12px;padding:20px}.channel-panel .channel-more{background:#ffffff08;border:1px solid var(--line);border-radius:7px;color:var(--gold);padding:9px;font-size:11px}
+
+
+.live-player-switch{display:flex;align-items:center;gap:7px;padding:10px 14px;border-bottom:1px solid var(--line);background:#0d100f}
+.live-player-switch>span{font-size:9px;letter-spacing:1.6px;color:#8f8e83;margin-right:5px;font-weight:800}
+.live-player-switch button{border:1px solid var(--line);background:#ffffff08;color:#aaa;border-radius:7px;padding:7px 10px;font-size:10px}
+.live-player-switch button.active{border-color:var(--gold);background:#e7bd5818;color:var(--gold);box-shadow:0 0 12px #e7bd5810}
+@media(max-width:520px){.live-player-switch{padding:9px 10px}.live-player-switch button{font-size:9px;padding:7px 8px}}
