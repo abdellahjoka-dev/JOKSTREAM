@@ -146,7 +146,7 @@ export default function LiveDiagnostic() {
           { enableWorker: true, enableStashBuffer: true, stashInitialSize: 128, liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 12, liveBufferLatencyMinRemain: 2 }
         );
         engineRef.current = player;
-        player.on(mpegts.Events.ERROR, (type, detail, info) => report('MPEG-TS ENGINE ERROR', [type, detail, info?.code, info?.msg].filter(Boolean).join(' / ')));
+        player.on(mpegts.Events.ERROR, (type, detail, info) => { const reason = [type, detail, info?.code, info?.msg].filter(Boolean).join(' / '); setHealth(prev => ({ ...prev, connection: 'FAIL', stability: 'FAIL', error: reason })); report('MPEG-TS ENGINE ERROR', reason); });
         player.on(mpegts.Events.MEDIA_INFO, info => {
           setMetrics(prev => ({ ...prev, videoCodec: info?.videoCodec || 'unknown', audioCodec: info?.audioCodec || 'unknown' }));
           report('Media information received', 'video=' + (info?.videoCodec || 'unknown') + ' · audio=' + (info?.audioCodec || 'unknown'));
@@ -170,7 +170,7 @@ export default function LiveDiagnostic() {
       hls.on(Hls.Events.MANIFEST_LOADING, (_, data) => report('HLS manifest request started', data?.url || url));
       hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => report('HLS MANIFEST PARSED', 'levels=' + (data?.levels?.length || 0)));
       hls.on(Hls.Events.LEVEL_LOADED, (_, data) => report('HLS playlist loaded', 'details=' + (data?.details?.fragments?.length || 0) + ' segments'));
-      hls.on(Hls.Events.ERROR, (_, data) => report('HLS ENGINE ERROR', 'type=' + data.type + ' · details=' + data.details + ' · fatal=' + data.fatal + ' · response=' + (data.response?.code || 'n/a') + ' · ' + (data.reason || '')));
+      hls.on(Hls.Events.ERROR, (_, data) => { const reason = 'type=' + data.type + ' · details=' + data.details + ' · fatal=' + data.fatal + ' · response=' + (data.response?.code || 'n/a') + ' · ' + (data.reason || ''); if (data.fatal) setHealth(prev => ({ ...prev, connection: 'FAIL', stability: 'FAIL', error: reason })); report('HLS ENGINE ERROR', reason); });
       hls.loadSource(url);
       hls.attachMedia(video);
       report('HLS request started', url);
