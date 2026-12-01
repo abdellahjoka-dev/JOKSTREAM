@@ -28,6 +28,9 @@ export default function LiveDiagnostic() {
   const [events, setEvents] = useState([]);
   const [health, setHealth] = useState({ connection: 'WAITING', firstFrame: 'WAITING', stability: 'WAITING', playingCount: 0, bufferingCount: 0, stallCount: 0, error: '' });
   const [metrics, setMetrics] = useState({ videoCodec: '—', audioCodec: '—', speed: '—', readyState: '—', networkState: '—', elapsed: '—' });
+  const [networkIntelligence, setNetworkIntelligence] = useState({ level: 'WAITING', averageBuffer: '—', advice: 'Waiting for playback samples…' });
+  const networkSamplesRef = useRef([]);
+  const networkCandidateRef = useRef({ level: 'WAITING', count: 0 });
 
   const log = useCallback((message, detail = '') => {
     const time = new Date().toLocaleTimeString();
@@ -88,11 +91,14 @@ export default function LiveDiagnostic() {
     let disposed = false;
     startedAtRef.current = performance.now();
     telemetryRef.current = { firstPlayAt: 0, playingSince: 0, bufferingSince: 0, playingMs: 0, bufferingMs: 0, rebufferCount: 0, startupMs: null, lastState: 'loading', bufferSamples: 0, bufferSum: 0, bufferMin: null, bufferMax: 0, lowBufferSamples: 0, recoveryCount: 0, recoverySumMs: 0, recoveryMaxMs: 0, lastRecoveryMs: null };
+    networkSamplesRef.current = [];
+    networkCandidateRef.current = { level: 'WAITING', count: 0 };
+    setNetworkIntelligence({ level: 'WAITING', averageBuffer: '—', advice: 'Waiting for playback samples…' });
     const net = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
     setTelemetry({ startup: '—', playRatio: '—', bufferAhead: '—', bufferMin: '—', bufferMax: '—', bufferAvg: '—', lowBufferSamples: 0, rebuffering: 0, bufferingTime: '0s', playingTime: '0s', recoveryAvg: '—', recoveryMax: '—', lastRecovery: '—', network: net?.effectiveType || 'Unknown', downlink: Number.isFinite(net?.downlink) ? net.downlink + ' Mbps' : '—', rtt: Number.isFinite(net?.rtt) ? net.rtt + ' ms' : '—', saveData: net?.saveData ? 'ON' : net ? 'OFF' : 'Unavailable', session: '0s', loadTest: 'NOT RUN · 1 viewer' });
     setEvents([]);
     setHealth({ connection: 'TESTING', firstFrame: 'WAITING', stability: 'TESTING', playingCount: 0, bufferingCount: 0, stallCount: 0, error: '' });
-    setMetrics({ videoCodec: '—', audioCodec: '—', speed: '—', buffered: '—', readyState: '0', networkState: '0', elapsed: '0s' });
+    setMetrics({ videoCodec: '—', audioCodec: '—', speed: '—', readyState: '0', networkState: '0', elapsed: '0s' });
     setStatus('Starting ' + (mode === 'ts' ? 'MPEG-TS' : mode === 'aac' ? 'AAC audio conversion' : 'HLS') + ' playback…');
     const extension = mode === 'hls' ? 'm3u8' : 'ts';
     const url = mode === 'aac'
@@ -121,6 +127,32 @@ export default function LiveDiagnostic() {
         t.bufferMin = t.bufferMin == null ? ahead : Math.min(t.bufferMin, ahead);
         t.bufferMax = Math.max(t.bufferMax, ahead);
         if (ahead < 2) t.lowBufferSamples += 1;
+        const samples = networkSamplesRef.current;
+        samples.push(ahead);
+        if (samples.length > 12) samples.shift();
+        if (samples.length >= 8) {
+          const recentAverage = samples.reduce((sum, value) => sum + value, 0) / samples.length;
+          const recentLow = samples.filter(value => value < 2).length;
+          let candidate = 'GOOD';
+          if ((t.lastState === 'buffering' && ahead < 1.5) || (recentAverage < 1.5 && recentLow >= 5)) candidate = 'CRITICAL';
+          else if (recentAverage < 4 || recentLow >= 3) candidate = 'WEAK';
+          else if (recentAverage < 8) candidate = 'FAIR';
+          const pending = networkCandidateRef.current;
+          if (pending.level === candidate) pending.count += 1;
+          else networkCandidateRef.current = { level: candidate, count: 1 };
+          const confirmed = networkCandidateRef.current.count >= (candidate === 'CRITICAL' ? 2 : 3);
+          const level = confirmed ? candidate : networkIntelligence.level;
+          const advice = level === 'CRITICAL'
+            ? 'Buffer is at risk. Wait for recovery and avoid switching channels. This fixed-bitrate TS stream cannot be quality-switched in the browser.'
+            : level === 'WEAK'
+              ? 'Weak buffer trend: preserve the current session and avoid unnecessary channel changes. Quality switching is unavailable for fixed-bitrate TS.'
+              : level === 'FAIR'
+                ? 'Moderate buffer headroom. Continue playback and watch for repeated low-buffer samples.'
+                : level === 'GOOD'
+                  ? 'Healthy buffer trend. No playback intervention is recommended.'
+                  : 'Collecting enough buffer samples to classify this connection…';
+          setNetworkIntelligence({ level, averageBuffer: recentAverage.toFixed(1) + 's', advice });
+        }
       }
       const totalBuffer = t.bufferingMs + (t.lastState === 'buffering' && t.bufferingSince ? now - t.bufferingSince : 0);
       const recoveryAvg = t.recoveryCount ? t.recoverySumMs / t.recoveryCount : null;
@@ -307,12 +339,14 @@ export default function LiveDiagnostic() {
             <div><small>DATA SAVER</small><strong>{telemetry.saveData}</strong></div>
             <div><small>LOAD TEST</small><strong>{telemetry.loadTest}</strong></div>
           </div>
+          <div className="lab-event-title">Weak Network Intelligence <span>Stage 2 · adaptive analysis</span></div>
+          <div className="lab-health-grid"><div><small>NETWORK CLASS</small><strong>{networkIntelligence.level}</strong></div><div><small>RECENT BUFFER AVG</small><strong>{networkIntelligence.averageBuffer}</strong></div><div><small>QUALITY ADAPTATION</small><strong>{mode === 'hls' ? 'HLS mode · levels checked in manifest' : 'Not available for fixed-bitrate TS'}</strong></div><div><small>RECOMMENDATION</small><strong>{networkIntelligence.advice}</strong></div></div>
           <div className="lab-event-title">Automatic checks <span>Single-viewer session</span></div>
           <div className="lab-health-grid"><div><small>STAGE 1 · CONNECTION</small><strong>{health.connection}</strong></div><div><small>STAGE 2 · FIRST FRAME</small><strong>{health.firstFrame}</strong></div><div><small>STAGE 3 · STABILITY</small><strong>{health.stability}</strong></div><div><small>PLAY / BUFFER / STALL</small><strong>{health.playingCount} / {health.bufferingCount} / {health.stallCount}</strong></div></div>
           {health.error && <div className="lab-error">Failure reason: {health.error}</div>}
           <div className="lab-event-title">Event timeline <span>{events.length} events</span></div>
           <div className="lab-event-list">{events.map((event, i) => <div className="lab-event" key={i}><time>{event.time}</time><strong>{event.message}</strong>{event.detail && <small>{event.detail}</small>}</div>)}{!events.length && <div className="lab-empty">Player events will appear here.</div>}</div>
-          <p className="lab-note">Session metrics describe this browser only. One viewer validates playback quality, not multi-viewer capacity. Network API fields may be unavailable on some browsers. Reports omit provider credentials and raw upstream stream URLs.</p>
+          <p className="lab-note">Stage 2 currently classifies sustained buffer conditions with a rolling 12-second window and confirmation hysteresis; it does not restart the player, alter source requests, or change stream quality. Session metrics describe this browser only. One viewer validates playback quality, not multi-viewer capacity. Network API fields may be unavailable on some browsers. Reports omit provider credentials and raw upstream stream URLs.</p>
         </div>
       </section>
       <footer className="lab-footer">Separate test page · Main JOKSTREAM pages are unchanged</footer>
