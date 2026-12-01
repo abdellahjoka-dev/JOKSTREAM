@@ -271,6 +271,7 @@ function App() {
   useEffect(()=>{try{sessionStorage.setItem('jokstream_section',section);}catch{}},[section]);
   useEffect(()=>{loadHome();},[loadHome]);
   useEffect(()=>{
+    if(section!=='Home')return;
     let cancelled=false;
     const loadSmartEvents=async()=>{
       try{
@@ -291,7 +292,7 @@ function App() {
     loadSmartEvents();
     const timer=setInterval(loadSmartEvents,5*60*1000);
     return()=>{cancelled=true;clearInterval(timer);};
-  },[]);
+  },[section]);
   useEffect(()=>{
     if(!selected||selected.media_type!=='tv'){setSeasonDetails([]);return;}
     const available=(selected.seasons||selected.vidsrc_seasons||[]).filter(x=>Number(x.season_number??x.season??0)>0);
