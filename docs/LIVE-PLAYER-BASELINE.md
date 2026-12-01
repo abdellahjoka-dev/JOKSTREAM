@@ -85,7 +85,8 @@ A later USA NewsNation AAC session exposed a real interruption:
 
 Two isolated-branch patches were then committed:
 - `a431972355ae258ed38b3380876335deb8356495`: relay now records upstream completion/error, FFmpeg exit code and signal, output byte counts, and attempts up to six bounded upstream/FFmpeg reconnects while keeping the downstream response open. Retry delay increases to a maximum of five seconds. The existing three-stream test concurrency limit remains.
-- `c41a8e630d86ed1a0685f0d1677ff6e8633bad6f`: diagnostics now count a rebuffer episode when a post-startup buffering transition begins, even if playback never recovers; recovery timing remains recorded only when playback resumes. This prevents a fatal EOF during buffering from being reported as zero rebuffer events.\n- `1c3eb6196422c3baf58182ec70ed3b23967be970`: each relay attempt now captures its own abort controller so an asynchronous pipeline error cannot accidentally inspect a cleared controller from a later attempt.
+- `c41a8e630d86ed1a0685f0d1677ff6e8633bad6f`: diagnostics now count a rebuffer episode when a post-startup buffering transition begins, even if playback never recovers; recovery timing remains recorded only when playback resumes. This prevents a fatal EOF during buffering from being reported as zero rebuffer events.
+- `1c3eb6196422c3baf58182ec70ed3b23967be970`: each relay attempt now captures its own abort controller so an asynchronous pipeline error cannot accidentally inspect a cleared controller from a later attempt.
 
 **These patches are not yet considered verified.** Confirm the isolated Render deployment is live, then repeat one 10–15 minute single-viewer session and inspect relay logs. A reconnect is a bounded recovery attempt, not a guarantee of seamless playback; the stream may briefly pause while the relay reopens the live source. No production service has been changed.
 
@@ -151,3 +152,24 @@ Before deliberately seeking a weak-signal location, perform one more normal-conn
 5. If the automatic assessment is GOOD and the report has no fatal errors or long stalls, then proceed to a separate weak-network test at a location with weaker signal. Do not change player settings between these two tests.
 
 The diagnostic UI now displays an automatic session assessment and copies the assessment, telemetry, network-intelligence classification, health checks, event timeline, browser, and session timestamp in one report. The assessment is a heuristic summary, not proof of provider or multi-viewer reliability.
+
+
+## Normal-connection baseline — automatic assessment GOOD (2026-12-01)
+
+A fresh 702-second single-viewer run was reported from the isolated lab, USA NewsNation (stream ID 1), AAC mode:
+
+- Automatic assessment: **GOOD — Good playback · rapid recovery**.
+- Session: 702 s (11 min 42 s); startup 5.2 s; playback ratio 99%.
+- Player state at report: PLAYING; H.264 video (`avc1.64002a`) and AAC audio (`mp4a.40.2`); no fatal error.
+- Buffer ahead: current 9.2 s; min 3.7 s; average 10.4 s; max 22.7 s.
+- Rebuffering: 1 episode; buffering time 1 s; recovery average/max/last 0.8 s.
+- Low-buffer samples (<2 s): 0; stalls: 0.
+- Network API estimate: 4g, downlink 1.45 Mbps, RTT 100 ms; Data Saver off.
+- Network intelligence: GOOD; rolling average buffer 8.3 s; no playback intervention recommended.
+- Load test not run; one viewer only.
+
+**Verdict: PASS for this normal-connection single-viewer baseline.** The player maintained 99% playback over 11m42s with one brief buffering event and 0.8 s recovery, healthy minimum buffer (3.7 s), no low-buffer samples, no stalls, and no fatal error. The automatic GOOD assessment agrees with the measured telemetry. The browser's downlink estimate is not a measured stream bitrate and should not be treated as proof of a 1.45 Mbps throughput ceiling.
+
+### Next step — weak-network validation
+
+Proceed to a separate test in a location with weaker mobile signal / less reliable reception. Keep the same device, channel (USA NewsNation), AAC mode, player settings, and 10–15 minute test duration where practical. Do not manually throttle the connection or change player settings during the run. Copy the full report while playback is still running, then send it for comparison. This will test weak-network behavior; it will not by itself establish multi-viewer scalability.
