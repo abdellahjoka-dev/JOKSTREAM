@@ -350,7 +350,8 @@ function App() {
   useEffect(()=>{
     if(!selected||selected.media_type!=='tv'){setSeasonDetails([]);return;}
     const available=(selected.seasons||selected.vidsrc_seasons||[]).filter(x=>Number(x.season_number??x.season??0)>0);
-    const routeSeason=window.location.pathname.match(/^\/episode\/[^/]+\/s(\d+)\/e\d+/);\n    const first=Number(routeSeason?.[1]||available[0]?.season_number||available[0]?.season||1);
+    const routeSeason=window.location.pathname.match(/^\/episode\/[^/]+\/s(\d+)\/e\d+/);
+    const first=Number(routeSeason?.[1]||available[0]?.season_number||available[0]?.season||1);
     let cancelled=false;
     setDetailSeason(first);setSeasonLoading(true);
     json(FLIX+'/api/tv/'+encodeURIComponent(selected.tmdb_id||selected.id)+'/season/'+first,{signal:AbortSignal.timeout(12000)})
