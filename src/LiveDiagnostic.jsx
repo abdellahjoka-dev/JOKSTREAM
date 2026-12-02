@@ -457,12 +457,12 @@ export default function LiveDiagnostic() {
           const response = await fetch(url, { method: 'GET', headers: { Accept: 'application/vnd.apple.mpegurl, application/x-mpegURL, */*' }, cache: 'no-store' });
           const body = await response.text();
           const elapsed = Math.round(performance.now() - probeStarted);
-          const lines = body.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
+          const lines = body.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
           const valid = lines[0] === '#EXTM3U';
           const resources = lines.filter(line => !line.startsWith('#'));
-          const segmentCount = lines.filter(line => !line.startsWith('#') && /\\.(ts|m4s|aac|mp4)(?:[?#]|$)/i.test(line)).length;
+          const segmentCount = lines.filter(line => !line.startsWith('#') && /\.(ts|m4s|aac|mp4)(?:[?#]|$)/i.test(line)).length;
           const firstResource = resources[0] || '';
-          const firstResourceType = !firstResource ? 'No media URI found' : /\\.m3u8(?:[?#]|$)/i.test(firstResource) ? 'Variant playlist (.m3u8)' : /\\.(ts|m4s|aac|mp4)(?:[?#]|$)/i.test(firstResource) ? 'Media segment' : 'Unrecognized URI';
+          const firstResourceType = !firstResource ? 'No media URI found' : /\.m3u8(?:[?#]|$)/i.test(firstResource) ? 'Variant playlist (.m3u8)' : /\.(ts|m4s|aac|mp4)(?:[?#]|$)/i.test(firstResource) ? 'Media segment' : 'Unrecognized URI';
           const playlistType = lines.some(line => line.startsWith('#EXT-X-STREAM-INF')) ? 'Master / variant playlist' : lines.some(line => line.startsWith('#EXTINF')) ? 'Media playlist' : 'Unknown / invalid playlist';
           setHlsDiagnostics(prev => ({ ...prev, manifestStatus: 'HTTP ' + response.status, manifestContentType: response.headers.get('content-type') || 'not provided', manifestElapsedMs: elapsed + ' ms', manifestValid: valid ? 'YES' : 'NO', playlistType, segmentCount, firstResourceType, probeError: !response.ok ? 'Manifest request returned HTTP ' + response.status : !valid ? 'Response body does not start with #EXTM3U; likely wrong route or upstream error.' : '—' }));
           log('HLS manifest preflight', 'HTTP ' + response.status + ' · ' + (response.headers.get('content-type') || 'no content-type') + ' · ' + elapsed + ' ms · valid=' + valid + ' · ' + playlistType);
