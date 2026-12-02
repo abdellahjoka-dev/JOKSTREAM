@@ -143,8 +143,10 @@ export default function LiveDiagnostic() {
     const url = mode === 'aac'
       ? 'https://jokstream-live-test-audio.onrender.com/audio/live/' + encodeURIComponent(selected.stream_id) + '.ts'
       : API + '/stream/live/' + encodeURIComponent(selected.stream_id) + '.' + extension;
+    let lastRemoteError = '';
     const report = (message, detail = '') => {
       if (disposed) return;
+      if (/ERROR|FAILED|LIMIT REACHED/i.test(message)) lastRemoteError = String(detail || message).slice(0, 180);
       setStatus(message);
       log(message, detail);
     };
@@ -165,7 +167,7 @@ export default function LiveDiagnostic() {
         rebufferCount: t.rebufferCount, bufferAvg: t.bufferSamples ? Number((t.bufferSum / t.bufferSamples).toFixed(2)) : null,
         bufferMin: t.bufferMin, playingSeconds: Math.round(t.playingMs / 1000),
         bufferingSeconds: Math.round((t.bufferingMs + (t.lastState === 'buffering' && t.bufferingSince ? now - t.bufferingSince : 0)) / 1000),
-        recoveryAttempts: recoveryAttemptsTotal, recoverySuccesses, error: recoveryExhausted ? lastRecoveryReason : ''
+        recoveryAttempts: recoveryAttemptsTotal, recoverySuccesses, error: lastRemoteError || (recoveryExhausted ? lastRecoveryReason : '')
       };
       fetch('https://jokstream-live-test-audio.onrender.com/diagnostics/report', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
