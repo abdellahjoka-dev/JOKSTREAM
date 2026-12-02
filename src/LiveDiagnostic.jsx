@@ -617,7 +617,7 @@ export default function LiveDiagnostic() {
     url.searchParams.set('share', token);
     url.searchParams.set('channel', String(selected.stream_id));
     url.searchParams.set('name', selected.name || 'Live channel');
-    url.searchParams.set('mode', mode);
+    url.searchParams.set('mode', 'hls');
     setShareToken(token);
     setShareLink(url.toString());
     try { await navigator.clipboard.writeText(url.toString()); setStatus('Private iPhone test link copied — send it to your friend'); }
@@ -678,7 +678,7 @@ export default function LiveDiagnostic() {
         <div className="lab-player-foot"><span>Sound enabled · tap the video Play button to start audio playback</span><button onClick={() => selected && setRetryKey(value => value + 1)}>Retry channel</button></div>
         <div className="lab-share-box">
           <div><strong>Private iPhone test</strong><small>One link for your friend. Playback reports are sent automatically to your private report dashboard; no copy/paste is needed.</small></div>
-          <button onClick={createShareLink} disabled={!selected}>Create & copy test link</button>
+          <button onClick={createShareLink} disabled={!selected}>Create & copy iPhone HLS link</button>
           {shareLink && <input readOnly value={shareLink} onFocus={e => e.currentTarget.select()} aria-label="Private test link" />}
           {shareToken && <small>Share token created. Keep the report dashboard link private.</small>}
         </div>
