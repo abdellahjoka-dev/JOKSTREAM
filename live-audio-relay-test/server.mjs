@@ -51,7 +51,7 @@ const server = http.createServer(async (req, res) => {
   if (reportUrl.pathname === '/diagnostics/reports/data' && req.method === 'GET') {
     if (!REPORT_ADMIN_KEY || reportUrl.searchParams.get('key') !== REPORT_ADMIN_KEY) { res.writeHead(401); return res.end('Unauthorized'); }
     const share = reportUrl.searchParams.get('share') || '', now = Date.now();
-    const sessions = [...reportSessions.values()].filter(x => x && reportSessions.has(share + ':' + x.sessionId)).filter(x => now - x.lastSeen < 2 * 60 * 60 * 1000).sort((a,b) => b.lastSeen - a.lastSeen);
+    const sessions = [...reportSessions.entries()].filter(([k]) => !share || k.startsWith(share + ':')).map(([,v]) => v).filter(x => x && now - x.lastSeen < 2 * 60 * 60 * 1000).sort((a,b) => b.lastSeen - a.lastSeen);
     const active = sessions.filter(x => x.active && now - x.lastSeen < 45000);
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify({ ok: true, activeViewers: active.length, totalSessions: sessions.length, sessions }));
   }
