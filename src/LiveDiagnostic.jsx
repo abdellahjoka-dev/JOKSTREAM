@@ -29,6 +29,7 @@ export default function LiveDiagnostic() {
   const [health, setHealth] = useState({ connection: 'WAITING', firstFrame: 'WAITING', stability: 'WAITING', playingCount: 0, bufferingCount: 0, stallCount: 0, error: '' });
   const [metrics, setMetrics] = useState({ videoCodec: '—', audioCodec: '—', speed: '—', readyState: '—', networkState: '—', elapsed: '—' });
   const [hlsDiagnostics, setHlsDiagnostics] = useState({ engine: 'Not selected', manifestStatus: '—', manifestContentType: '—', manifestElapsedMs: '—', manifestValid: '—', playlistType: '—', segmentCount: '—', firstResourceType: '—', probeError: '—', nativePlayback: '—', mediaErrorCode: '—', mediaErrorMessage: '—', lastMediaEvent: '—' });
+  const [proxyHlsTest, setProxyHlsTest] = useState({ state: 'NOT RUN', result: null, error: '' });
   const [networkIntelligence, setNetworkIntelligence] = useState({ level: 'WAITING', averageBuffer: '—', advice: 'Waiting for playback samples…' });
   const [recoveryStats, setRecoveryStats] = useState({ state: 'IDLE', attempts: 0, successes: 0, failures: 0, lastReason: '—' });
   const [starvationStats, setStarvationStats] = useState({ interventions: 0, max: 2, cooldownSeconds: 60, lastTrigger: '—' });
@@ -550,6 +551,23 @@ export default function LiveDiagnostic() {
     };
   };
 
+  const runHlsProxyTest = async () => {
+    if (!selected?.stream_id) return;
+    setProxyHlsTest({ state: 'RUNNING', result: null, error: '' });
+    const testUrl = 'https://jokstream-live-test-audio.onrender.com/diagnostics/hls/' + encodeURIComponent(selected.stream_id);
+    try {
+      const response = await fetch(testUrl, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      const payload = await response.json();
+      if (!response.ok && !payload?.diagnostic) throw new Error(payload?.error || ('Proxy test HTTP ' + response.status));
+      setProxyHlsTest({ state: 'COMPLETE', result: payload, error: '' });
+      log('HLS proxy test completed', 'HTTP ' + response.status + ' · manifest=' + (payload.manifest?.status ?? 'n/a') + ' · segment=' + (payload.segment?.status ?? 'not tested'));
+    } catch (error) {
+      const message = error?.message || String(error);
+      setProxyHlsTest({ state: 'FAILED', result: null, error: message });
+      log('HLS proxy test request failed', message + ' · Check Render relay availability, CORS, or network access.');
+    }
+  };
+
   const copyDiagnostics = async () => {
     const assessment = getSessionAssessment();
     const report = {
@@ -557,7 +575,7 @@ export default function LiveDiagnostic() {
       reportScope: 'This report covers this browser/device only. Other viewers must share their own report; no remote device telemetry is collected automatically.',
       assessment,
       channel: selected ? { name: selected.name, stream_id: selected.stream_id, category: selected.category_name || selected.category_id } : null,
-      mode, status, metrics, health, telemetry, networkIntelligence, recovery: recoveryStats, starvation: starvationStats, hlsDiagnostics: mode === 'hls' ? { ...hlsDiagnostics, note: 'On native iOS Safari, JavaScript cannot reliably read the HTTP status of each internally fetched media segment. Manifest preflight and native media events are reported separately.' } : null, events,
+      mode, status, metrics, health, telemetry, networkIntelligence, recovery: recoveryStats, starvation: starvationStats, hlsProxyTest: proxyHlsTest, hlsDiagnostics: mode === 'hls' ? { ...hlsDiagnostics, note: 'On native iOS Safari, JavaScript cannot reliably read the HTTP status of each internally fetched media segment. Manifest preflight and native media events are reported separately.' } : null, events,
       browser: navigator.userAgent,
       timestamp: new Date().toISOString(),
       note: 'Copy this report while playback is running or just after the test. Closing the page after copying is expected and must not be counted as a playback failure.'
@@ -596,6 +614,7 @@ export default function LiveDiagnostic() {
             <button className={mode === 'ts' ? 'active' : ''} onClick={() => setMode('ts')}>Direct TS</button>
             <button className={mode === 'aac' ? 'active' : ''} onClick={() => setMode('aac')}>AAC audio</button>
             <button className={mode === 'hls' ? 'active' : ''} onClick={() => setMode('hls')}>HLS</button>
+            <button onClick={runHlsProxyTest} disabled={!selected || proxyHlsTest.state === 'RUNNING'}>{proxyHlsTest.state === 'RUNNING' ? 'Testing proxy…' : 'Run HLS Proxy Test'}</button>
           </div>
         </div>
         <video ref={videoRef} controls playsInline preload="none" />
@@ -624,6 +643,18 @@ export default function LiveDiagnostic() {
         <div className="lab-panel lab-diagnostics">
           <div className="lab-panel-head"><div><span className="lab-eyebrow">LIVE ANALYSIS</span><h2>Diagnostics</h2></div><button onClick={copyDiagnostics} disabled={!selected}>Copy all report</button></div>
           <div className={'lab-assessment ' + getSessionAssessment().level.toLowerCase()}><div><small>AUTOMATIC SESSION ASSESSMENT</small><strong>{getSessionAssessment().title}</strong></div><p>{getSessionAssessment().detail}</p></div>
+          <div className="lab-event-title">HLS proxy path test <span>Catalog ID → test relay → test Worker manifest → first media resource</span></div>
+          <div className="lab-health-grid">
+            <div><small>PROXY TEST</small><strong>{proxyHlsTest.state}</strong></div>
+            <div><small>MANIFEST HTTP</small><strong>{proxyHlsTest.result?.manifest?.status ?? '—'}</strong></div>
+            <div><small>MANIFEST TYPE</small><strong>{proxyHlsTest.result?.manifest?.contentType ?? '—'}</strong></div>
+            <div><small>MANIFEST VALID</small><strong>{proxyHlsTest.result?.manifest?.valid == null ? '—' : (proxyHlsTest.result.manifest.valid ? 'YES' : 'NO')}</strong></div>
+            <div><small>PLAYLIST URI COUNT</small><strong>{proxyHlsTest.result?.manifest?.resourceCount ?? '—'}</strong></div>
+            <div><small>FIRST RESOURCE HTTP</small><strong>{proxyHlsTest.result?.segment?.status ?? '—'}</strong></div>
+            <div><small>FIRST RESOURCE TYPE</small><strong>{proxyHlsTest.result?.segment?.contentType ?? '—'}</strong></div>
+            <div><small>FIRST RESOURCE BYTES</small><strong>{proxyHlsTest.result?.segment?.bytesRead ?? '—'}</strong></div>
+            <div className="wide"><small>PROXY TEST DETAIL</small><strong>{proxyHlsTest.error || proxyHlsTest.result?.summary || 'Choose a channel and press Run HLS Proxy Test.'}</strong></div>
+          </div>
           {mode === 'hls' && <><div className="lab-event-title">HLS compatibility diagnostics <span>Manifest probe + browser media events</span></div><div className="lab-health-grid"><div><small>PLAYBACK ENGINE</small><strong>{hlsDiagnostics.engine}</strong></div><div><small>MANIFEST HTTP</small><strong>{hlsDiagnostics.manifestStatus}</strong></div><div><small>MANIFEST CONTENT TYPE</small><strong>{hlsDiagnostics.manifestContentType}</strong></div><div><small>MANIFEST RESPONSE TIME</small><strong>{hlsDiagnostics.manifestElapsedMs}</strong></div><div><small>VALID M3U8 PLAYLIST</small><strong>{hlsDiagnostics.manifestValid}</strong></div><div><small>PLAYLIST TYPE</small><strong>{hlsDiagnostics.playlistType}</strong></div><div><small>MEDIA SEGMENTS FOUND</small><strong>{hlsDiagnostics.segmentCount}</strong></div><div><small>FIRST RESOURCE TYPE</small><strong>{hlsDiagnostics.firstResourceType}</strong></div><div><small>NATIVE PLAYBACK STATE</small><strong>{hlsDiagnostics.nativePlayback}</strong></div><div><small>LAST MEDIA EVENT</small><strong>{hlsDiagnostics.lastMediaEvent}</strong></div><div><small>BROWSER MEDIA ERROR</small><strong>{hlsDiagnostics.mediaErrorCode}</strong></div><div className="wide"><small>MEDIA ERROR DETAIL / PREFLIGHT ERROR</small><strong>{hlsDiagnostics.mediaErrorMessage} · {hlsDiagnostics.probeError}</strong></div></div></>}
           <div className="lab-metrics">
             {Object.entries(metrics).map(([key, value]) => <div key={key}><small>{key.replace(/[A-Z]/g, x => ' ' + x).toUpperCase()}</small><strong>{value}</strong></div>)}
