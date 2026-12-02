@@ -28,6 +28,7 @@ export default function LiveDiagnostic() {
   const [events, setEvents] = useState([]);
   const [health, setHealth] = useState({ connection: 'WAITING', firstFrame: 'WAITING', stability: 'WAITING', playingCount: 0, bufferingCount: 0, stallCount: 0, error: '' });
   const [metrics, setMetrics] = useState({ videoCodec: '—', audioCodec: '—', speed: '—', readyState: '—', networkState: '—', elapsed: '—' });
+  const [hlsDiagnostics, setHlsDiagnostics] = useState({ engine: 'Not selected', manifestStatus: '—', manifestContentType: '—', manifestElapsedMs: '—', manifestValid: '—', playlistType: '—', segmentCount: '—', firstResourceType: '—', probeError: '—', nativePlayback: '—', mediaErrorCode: '—', mediaErrorMessage: '—', lastMediaEvent: '—' });
   const [networkIntelligence, setNetworkIntelligence] = useState({ level: 'WAITING', averageBuffer: '—', advice: 'Waiting for playback samples…' });
   const [recoveryStats, setRecoveryStats] = useState({ state: 'IDLE', attempts: 0, successes: 0, failures: 0, lastReason: '—' });
   const [starvationStats, setStarvationStats] = useState({ interventions: 0, max: 2, cooldownSeconds: 60, lastTrigger: '—' });
@@ -125,6 +126,7 @@ export default function LiveDiagnostic() {
     setHealth({ connection: 'TESTING', firstFrame: 'WAITING', stability: 'TESTING', playingCount: 0, bufferingCount: 0, stallCount: 0, error: '' });
     setMetrics({ videoCodec: '—', audioCodec: '—', speed: '—', readyState: '0', networkState: '0', elapsed: '0s' });
     setStatus('Starting ' + (mode === 'ts' ? 'MPEG-TS' : mode === 'aac' ? 'AAC audio conversion' : 'HLS') + ' playback…');
+    setHlsDiagnostics({ engine: mode === 'hls' ? (Hls.isSupported() ? 'hls.js' : 'Native HLS') : 'Not selected', manifestStatus: 'Pending', manifestContentType: '—', manifestElapsedMs: '—', manifestValid: 'Pending', playlistType: '—', segmentCount: '—', firstResourceType: '—', probeError: '—', nativePlayback: 'Waiting', mediaErrorCode: '—', mediaErrorMessage: '—', lastMediaEvent: '—' });
     const extension = mode === 'hls' ? 'm3u8' : 'ts';
     const url = mode === 'aac'
       ? 'https://jokstream-live-test-audio.onrender.com/audio/live/' + encodeURIComponent(selected.stream_id) + '.ts'
@@ -377,8 +379,8 @@ export default function LiveDiagnostic() {
 
     const listeners = {
       loadstart: () => { setHealth(prev => ({ ...prev, connection: 'REQUEST STARTED' })); report('Browser started loading stream'); },
-      loadedmetadata: () => { setHealth(prev => ({ ...prev, connection: 'PASS' })); report('Metadata received', 'duration=' + video.duration + ' · dimensions=' + video.videoWidth + '×' + video.videoHeight); },
-      canplay: () => report('Player can start playback'),
+      loadedmetadata: () => { setHealth(prev => ({ ...prev, connection: 'PASS' })); if (mode === 'hls') setHlsDiagnostics(prev => ({ ...prev, nativePlayback: 'Metadata loaded', lastMediaEvent: 'loadedmetadata' })); report('Metadata received', 'duration=' + video.duration + ' · dimensions=' + video.videoWidth + '×' + video.videoHeight); },
+      canplay: () => { if (mode === 'hls') setHlsDiagnostics(prev => ({ ...prev, nativePlayback: 'Can play', lastMediaEvent: 'canplay' })); report('Player can start playback'); },
       playing: () => {
         if (starvationTimer) { window.clearTimeout(starvationTimer); starvationTimer = null; }
         const now = performance.now(), t = telemetryRef.current;
@@ -406,6 +408,7 @@ export default function LiveDiagnostic() {
           }, 20000);
         }
         setHealth(prev => ({ ...prev, connection: 'PASS', firstFrame: 'PASS', stability: t.rebufferCount > 0 ? 'WARNING' : 'PASS', playingCount: prev.playingCount + 1, error: '' }));
+        if (mode === 'hls') setHlsDiagnostics(prev => ({ ...prev, nativePlayback: 'PLAYING', lastMediaEvent: 'playing', mediaErrorCode: '—', mediaErrorMessage: '—' }));
         report('PLAYING — video frames are being presented');
       },
       waiting: () => {
@@ -417,6 +420,7 @@ export default function LiveDiagnostic() {
         }
         t.playingSince = 0; t.lastState = 'buffering';
         setHealth(prev => ({ ...prev, bufferingCount: prev.bufferingCount + 1, stability: 'WARNING' }));
+        if (mode === 'hls') setHlsDiagnostics(prev => ({ ...prev, nativePlayback: 'BUFFERING', lastMediaEvent: 'waiting' }));
         report('BUFFERING — waiting for media data', 'Playback buffer is temporarily empty; check buffer depth and transfer speed.');
         if (t.firstPlayAt && !video.paused && !starvationTimer && !recoveryPending) {
           starvationTimer = window.setTimeout(checkStarvation, STARVATION_WAIT_MS);
@@ -427,7 +431,9 @@ export default function LiveDiagnostic() {
       emptied: () => log('Media element emptied'),
       error: () => {
         const e = video.error;
-        const reason = e ? 'code=' + e.code + ' · message=' + e.message : 'No MediaError details';
+        const mediaErrorNames = { 1: 'MEDIA_ERR_ABORTED', 2: 'MEDIA_ERR_NETWORK', 3: 'MEDIA_ERR_DECODE', 4: 'MEDIA_ERR_SRC_NOT_SUPPORTED' };
+        const reason = e ? 'code=' + e.code + ' (' + (mediaErrorNames[e.code] || 'UNKNOWN') + ') · message=' + (e.message || 'not provided by browser') : 'No MediaError details';
+        if (mode === 'hls') setHlsDiagnostics(prev => ({ ...prev, nativePlayback: 'FAILED', mediaErrorCode: e ? e.code + ' · ' + (mediaErrorNames[e.code] || 'UNKNOWN') : 'Unavailable', mediaErrorMessage: e?.message || 'Safari did not expose a detailed message', lastMediaEvent: 'error' }));
         setHealth(prev => ({ ...prev, connection: 'FAIL', stability: 'FAIL', error: reason }));
         report('BROWSER MEDIA ERROR', reason);
         if (e?.code === 2 || e?.code === 4) scheduleAutoRecovery('Browser media network error: ' + reason);
@@ -444,6 +450,32 @@ export default function LiveDiagnostic() {
     video.autoplay = false;
     video.load();
 
+    if (mode === 'hls') {
+      (async () => {
+        const probeStarted = performance.now();
+        try {
+          const response = await fetch(url, { method: 'GET', headers: { Accept: 'application/vnd.apple.mpegurl, application/x-mpegURL, */*' }, cache: 'no-store' });
+          const body = await response.text();
+          const elapsed = Math.round(performance.now() - probeStarted);
+          const lines = body.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
+          const valid = lines[0] === '#EXTM3U';
+          const resources = lines.filter(line => !line.startsWith('#'));
+          const segmentCount = lines.filter(line => !line.startsWith('#') && /\\.(ts|m4s|aac|mp4)(?:[?#]|$)/i.test(line)).length;
+          const firstResource = resources[0] || '';
+          const firstResourceType = !firstResource ? 'No media URI found' : /\\.m3u8(?:[?#]|$)/i.test(firstResource) ? 'Variant playlist (.m3u8)' : /\\.(ts|m4s|aac|mp4)(?:[?#]|$)/i.test(firstResource) ? 'Media segment' : 'Unrecognized URI';
+          const playlistType = lines.some(line => line.startsWith('#EXT-X-STREAM-INF')) ? 'Master / variant playlist' : lines.some(line => line.startsWith('#EXTINF')) ? 'Media playlist' : 'Unknown / invalid playlist';
+          setHlsDiagnostics(prev => ({ ...prev, manifestStatus: 'HTTP ' + response.status, manifestContentType: response.headers.get('content-type') || 'not provided', manifestElapsedMs: elapsed + ' ms', manifestValid: valid ? 'YES' : 'NO', playlistType, segmentCount, firstResourceType, probeError: !response.ok ? 'Manifest request returned HTTP ' + response.status : !valid ? 'Response body does not start with #EXTM3U; likely wrong route or upstream error.' : '—' }));
+          log('HLS manifest preflight', 'HTTP ' + response.status + ' · ' + (response.headers.get('content-type') || 'no content-type') + ' · ' + elapsed + ' ms · valid=' + valid + ' · ' + playlistType);
+          if (!response.ok || !valid) report('HLS MANIFEST CHECK FAILED', 'HTTP ' + response.status + ' · valid M3U8=' + valid + ' · content-type=' + (response.headers.get('content-type') || 'missing'));
+          else if (!resources.length) report('HLS MANIFEST HAS NO MEDIA URI', 'The playlist is valid text but contains no variant or media segment URI.');
+        } catch (error) {
+          const message = error?.message || String(error);
+          setHlsDiagnostics(prev => ({ ...prev, manifestStatus: 'No response', manifestElapsedMs: Math.round(performance.now() - probeStarted) + ' ms', manifestValid: 'UNKNOWN', probeError: message + ' (possible CORS/network/TLS failure in JavaScript preflight)' }));
+          log('HLS manifest preflight failed', message + ' · JavaScript fetch cannot distinguish CORS from all network/TLS failures.');
+        }
+      })();
+    }
+
     if (mode !== 'hls') {
       if (!mpegts.isSupported()) {
         report('MPEG-TS NOT SUPPORTED', 'This browser does not expose the Media Source Extensions required by mpegts.js.');
@@ -457,7 +489,7 @@ export default function LiveDiagnostic() {
       hls.on(Hls.Events.MANIFEST_LOADING, (_, data) => report('HLS manifest request started', data?.url || url));
       hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => report('HLS MANIFEST PARSED', 'levels=' + (data?.levels?.length || 0)));
       hls.on(Hls.Events.LEVEL_LOADED, (_, data) => report('HLS playlist loaded', 'details=' + (data?.details?.fragments?.length || 0) + ' segments'));
-      hls.on(Hls.Events.ERROR, (_, data) => { const reason = 'type=' + data.type + ' · details=' + data.details + ' · fatal=' + data.fatal + ' · response=' + (data.response?.code || 'n/a') + ' · ' + (data.reason || ''); if (data.fatal) setHealth(prev => ({ ...prev, connection: 'FAIL', stability: 'FAIL', error: reason })); report('HLS ENGINE ERROR', reason); });
+      hls.on(Hls.Events.ERROR, (_, data) => { const reason = 'type=' + data.type + ' · details=' + data.details + ' · fatal=' + data.fatal + ' · response=' + (data.response?.code || 'n/a') + ' · ' + (data.reason || ''); setHlsDiagnostics(prev => ({ ...prev, lastMediaEvent: 'hls.js error: ' + data.details, manifestStatus: data.response?.code ? String(data.response.code) : prev.manifestStatus, probeError: data.fatal ? reason : prev.probeError })); if (data.fatal) setHealth(prev => ({ ...prev, connection: 'FAIL', stability: 'FAIL', error: reason })); report('HLS ENGINE ERROR', reason); });
       hls.loadSource(url);
       hls.attachMedia(video);
       report('HLS request started', url);
@@ -525,7 +557,7 @@ export default function LiveDiagnostic() {
       reportScope: 'This report covers this browser/device only. Other viewers must share their own report; no remote device telemetry is collected automatically.',
       assessment,
       channel: selected ? { name: selected.name, stream_id: selected.stream_id, category: selected.category_name || selected.category_id } : null,
-      mode, status, metrics, health, telemetry, networkIntelligence, recovery: recoveryStats, starvation: starvationStats, events,
+      mode, status, metrics, health, telemetry, networkIntelligence, recovery: recoveryStats, starvation: starvationStats, hlsDiagnostics: mode === 'hls' ? { ...hlsDiagnostics, note: 'On native iOS Safari, JavaScript cannot reliably read the HTTP status of each internally fetched media segment. Manifest preflight and native media events are reported separately.' } : null, events,
       browser: navigator.userAgent,
       timestamp: new Date().toISOString(),
       note: 'Copy this report while playback is running or just after the test. Closing the page after copying is expected and must not be counted as a playback failure.'
@@ -592,6 +624,7 @@ export default function LiveDiagnostic() {
         <div className="lab-panel lab-diagnostics">
           <div className="lab-panel-head"><div><span className="lab-eyebrow">LIVE ANALYSIS</span><h2>Diagnostics</h2></div><button onClick={copyDiagnostics} disabled={!events.length}>Copy all report</button></div>
           <div className={'lab-assessment ' + getSessionAssessment().level.toLowerCase()}><div><small>AUTOMATIC SESSION ASSESSMENT</small><strong>{getSessionAssessment().title}</strong></div><p>{getSessionAssessment().detail}</p></div>
+          {mode === 'hls' && <><div className="lab-event-title">HLS compatibility diagnostics <span>Manifest probe + browser media events</span></div><div className="lab-health-grid"><div><small>PLAYBACK ENGINE</small><strong>{hlsDiagnostics.engine}</strong></div><div><small>MANIFEST HTTP</small><strong>{hlsDiagnostics.manifestStatus}</strong></div><div><small>MANIFEST CONTENT TYPE</small><strong>{hlsDiagnostics.manifestContentType}</strong></div><div><small>MANIFEST RESPONSE TIME</small><strong>{hlsDiagnostics.manifestElapsedMs}</strong></div><div><small>VALID M3U8 PLAYLIST</small><strong>{hlsDiagnostics.manifestValid}</strong></div><div><small>PLAYLIST TYPE</small><strong>{hlsDiagnostics.playlistType}</strong></div><div><small>MEDIA SEGMENTS FOUND</small><strong>{hlsDiagnostics.segmentCount}</strong></div><div><small>FIRST RESOURCE TYPE</small><strong>{hlsDiagnostics.firstResourceType}</strong></div><div><small>NATIVE PLAYBACK STATE</small><strong>{hlsDiagnostics.nativePlayback}</strong></div><div><small>LAST MEDIA EVENT</small><strong>{hlsDiagnostics.lastMediaEvent}</strong></div><div><small>BROWSER MEDIA ERROR</small><strong>{hlsDiagnostics.mediaErrorCode}</strong></div><div className="wide"><small>MEDIA ERROR DETAIL / PREFLIGHT ERROR</small><strong>{hlsDiagnostics.mediaErrorMessage} · {hlsDiagnostics.probeError}</strong></div></div></>}
           <div className="lab-metrics">
             {Object.entries(metrics).map(([key, value]) => <div key={key}><small>{key.replace(/[A-Z]/g, x => ' ' + x).toUpperCase()}</small><strong>{value}</strong></div>)}
           </div>
