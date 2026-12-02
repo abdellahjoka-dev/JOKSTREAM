@@ -33,6 +33,8 @@ export default function LiveDiagnostic() {
   const [networkIntelligence, setNetworkIntelligence] = useState({ level: 'WAITING', averageBuffer: '—', advice: 'Waiting for playback samples…' });
   const [recoveryStats, setRecoveryStats] = useState({ state: 'IDLE', attempts: 0, successes: 0, failures: 0, lastReason: '—' });
   const [starvationStats, setStarvationStats] = useState({ interventions: 0, max: 2, cooldownSeconds: 60, lastTrigger: '—' });
+  const [shareLink, setShareLink] = useState('');
+  const [shareToken, setShareToken] = useState('');
   const networkSamplesRef = useRef([]);
   const networkCandidateRef = useRef({ level: 'WAITING', count: 0 });
   const networkLevelRef = useRef('WAITING');
@@ -74,6 +76,15 @@ export default function LiveDiagnostic() {
   useEffect(() => {
     document.title = 'JOKSTREAM · Live Player Lab';
     loadPage(1, '', '');
+  }, []);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sharedChannel = params.get('channel');
+    const sharedToken = params.get('share');
+    if (sharedChannel && sharedToken) {
+      setMode(params.get('mode') || 'ts');
+      setSelected({ stream_id: sharedChannel, name: params.get('name') || 'Shared live channel', category_name: 'Shared test' });
+    }
   }, []);
 
   const stopPlayer = useCallback(() => {
@@ -137,6 +148,34 @@ export default function LiveDiagnostic() {
       setStatus(message);
       log(message, detail);
     };
+    const shareKey = new URLSearchParams(window.location.search).get('share') || '';
+    const reportSessionId = (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('s' + Date.now() + Math.random().toString(36).slice(2))).replace(/[^a-zA-Z0-9_-]/g, '');
+    const sendRemoteReport = event => {
+      if (!shareKey) return;
+      const t = telemetryRef.current, now = performance.now(), elapsed = Math.max(1, now - startedAtRef.current);
+      const netInfo = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+      const ua = navigator.userAgent || '';
+      const device = /iPhone|iPad|iPod/i.test(ua) ? 'iPhone/iPad' : /Android/i.test(ua) ? 'Android' : /Macintosh/i.test(ua) ? 'Mac' : /Windows/i.test(ua) ? 'Windows' : 'Other';
+      const browser = /CriOS/i.test(ua) ? 'Chrome iOS' : /FxiOS/i.test(ua) ? 'Firefox iOS' : /EdgiOS/i.test(ua) ? 'Edge iOS' : /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg/i.test(ua) ? 'Safari' : /Chrome|Chromium/i.test(ua) ? 'Chrome' : 'Other';
+      const payload = {
+        shareKey, sessionId: reportSessionId, event, channel: selected?.name || 'Shared channel', mode,
+        device, browser, os: navigator.platform || '', network: netInfo?.effectiveType || 'unavailable',
+        downlink: netInfo?.downlink ?? null, rtt: netInfo?.rtt ?? null, startupMs: t.startupMs,
+        playRatio: t.firstPlayAt ? Math.min(100, Math.round(t.playingMs / elapsed * 100)) : 0,
+        rebufferCount: t.rebufferCount, bufferAvg: t.bufferSamples ? Number((t.bufferSum / t.bufferSamples).toFixed(2)) : null,
+        bufferMin: t.bufferMin, playingSeconds: Math.round(t.playingMs / 1000),
+        bufferingSeconds: Math.round((t.bufferingMs + (t.lastState === 'buffering' && t.bufferingSince ? now - t.bufferingSince : 0)) / 1000),
+        recoveryAttempts: recoveryAttemptsTotal, recoverySuccesses, error: recoveryExhausted ? lastRecoveryReason : ''
+      };
+      fetch('https://jokstream-live-test-audio.onrender.com/diagnostics/report', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+        keepalive: event === 'end'
+      }).catch(() => {});
+    };
+    sendRemoteReport('start');
+    const remoteReportTimer = window.setInterval(() => sendRemoteReport('heartbeat'), 10000);
+    const onPageHide = () => sendRemoteReport('end');
+    window.addEventListener('pagehide', onPageHide);
     const updateVideoMetrics = () => {
       if (disposed) return;
       const now = performance.now();
@@ -503,6 +542,9 @@ export default function LiveDiagnostic() {
     }
 
     return () => {
+      sendRemoteReport('end');
+      window.clearInterval(remoteReportTimer);
+      window.removeEventListener('pagehide', onPageHide);
       disposed = true;
       window.clearInterval(metricTimer);
       if (recoveryTimer) window.clearTimeout(recoveryTimer);
@@ -568,6 +610,20 @@ export default function LiveDiagnostic() {
     }
   };
 
+  const createShareLink = async () => {
+    if (!selected?.stream_id) return;
+    const token = (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('share' + Date.now() + Math.random().toString(36).slice(2))).replace(/[^a-zA-Z0-9_-]/g, '');
+    const url = new URL(window.location.href);
+    url.searchParams.set('share', token);
+    url.searchParams.set('channel', String(selected.stream_id));
+    url.searchParams.set('name', selected.name || 'Live channel');
+    url.searchParams.set('mode', mode);
+    setShareToken(token);
+    setShareLink(url.toString());
+    try { await navigator.clipboard.writeText(url.toString()); setStatus('Private iPhone test link copied — send it to your friend'); }
+    catch { setStatus('Test link created — copy it from the link box below'); }
+  };
+
   const copyDiagnostics = async () => {
     const assessment = getSessionAssessment();
     const report = {
@@ -620,6 +676,12 @@ export default function LiveDiagnostic() {
         <video ref={videoRef} controls playsInline preload="none" />
         <div className="lab-status"><span className={status.startsWith('PLAYING') ? 'live-dot ok' : 'live-dot'} />{status}</div>
         <div className="lab-player-foot"><span>Sound enabled · tap the video Play button to start audio playback</span><button onClick={() => selected && setRetryKey(value => value + 1)}>Retry channel</button></div>
+        <div className="lab-share-box">
+          <div><strong>Private iPhone test</strong><small>One link for your friend. Playback reports are sent automatically to your private report dashboard; no copy/paste is needed.</small></div>
+          <button onClick={createShareLink} disabled={!selected}>Create & copy test link</button>
+          {shareLink && <input readOnly value={shareLink} onFocus={e => e.currentTarget.select()} aria-label="Private test link" />}
+          {shareToken && <small>Share token created. Keep the report dashboard link private.</small>}
+        </div>
       </section>
       <section className="lab-grid">
         <div className="lab-panel">
