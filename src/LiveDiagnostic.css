@@ -85,3 +85,10 @@ button{cursor:pointer}
 .lab-assessment.fail{border-color:#743a35}
 .lab-assessment.fail strong{color:#ff9b8e}
 @media(max-width:520px){.lab-assessment strong{font-size:13px}}
+
+.lab-share-box{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;margin-top:12px;padding:13px;border:1px solid #66551c;border-radius:10px;background:#11120d}
+.lab-share-box>div{display:grid;gap:5px}.lab-share-box strong{font-size:13px;color:#f0d15a}.lab-share-box small{font-size:10px;line-height:1.5;color:#aaa}
+.lab-share-box button{background:#e2bb2c;color:#171408;border:0;border-radius:8px;padding:10px 13px;font-size:12px;font-weight:800}
+.lab-share-box button:disabled{opacity:.4;cursor:not-allowed}
+.lab-share-box input{grid-column:1/-1;width:100%;min-width:0;background:#080907;border:1px solid #45402d;color:#eee;border-radius:8px;padding:10px;font-size:11px}
+@media(max-width:520px){.lab-share-box{grid-template-columns:1fr}.lab-share-box button{width:100%}}
