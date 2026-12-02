@@ -10,13 +10,15 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 const MAX_STREAMS = 3;
 const MAX_RECONNECTS = 6;
+const REPORT_ADMIN_KEY = String(process.env.REPORT_ADMIN_KEY || '');
+const reportSessions = new Map();
 let activeStreams = 0;
 
 function cors(req, res) {
   const origin = req.headers.origin;
   if (ALLOWED_ORIGINS.has(origin)) res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
   res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Accept-Ranges, Content-Range');
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
@@ -30,6 +32,35 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/health' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ ok: true, service: 'JOKSTREAM isolated AAC test relay', upstream: new URL(UPSTREAM).host, ffmpeg: true, activeStreams, maxStreams: MAX_STREAMS, reconnects: MAX_RECONNECTS }));
+  }
+  const reportUrl = new URL(req.url, 'http://localhost');
+  if (reportUrl.pathname === '/diagnostics/report' && req.method === 'POST') {
+    if (!ALLOWED_ORIGINS.has(req.headers.origin)) { res.writeHead(403); return res.end('Forbidden'); }
+    let raw = '';
+    for await (const chunk of req) { raw += chunk; if (raw.length > 12000) { res.writeHead(413); return res.end('Report too large'); } }
+    let body; try { body = JSON.parse(raw || '{}'); } catch { res.writeHead(400); return res.end('Invalid JSON'); }
+    const share = String(body.shareKey || ''), sid = String(body.sessionId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+    if (!/^[a-zA-Z0-9_-]{24,100}$/.test(share) || sid.length < 8) { res.writeHead(400); return res.end('Invalid report token'); }
+    const key = share + ':' + sid, old = reportSessions.get(key) || {}, now = Date.now();
+    const num = v => Number.isFinite(Number(v)) ? Number(v) : null;
+    const row = { ...old, sessionId: sid, channel: String(body.channel || '').slice(0, 100), mode: String(body.mode || 'ts').slice(0, 8), device: String(body.device || '').slice(0, 40), browser: String(body.browser || '').slice(0, 40), os: String(body.os || '').slice(0, 40), network: String(body.network || '').slice(0, 20), downlink: num(body.downlink), rtt: num(body.rtt), startupMs: num(body.startupMs), playRatio: num(body.playRatio), rebufferCount: num(body.rebufferCount) || 0, bufferAvg: num(body.bufferAvg), bufferMin: num(body.bufferMin), playingSeconds: num(body.playingSeconds) || 0, bufferingSeconds: num(body.bufferingSeconds) || 0, recoveryAttempts: num(body.recoveryAttempts) || 0, recoverySuccesses: num(body.recoverySuccesses) || 0, error: String(body.error || '').slice(0, 180), firstSeen: old.firstSeen || now, lastSeen: now, active: body.event !== 'end' };
+    reportSessions.set(key, row);
+    for (const [k, v] of reportSessions) if (now - v.lastSeen > 2 * 60 * 60 * 1000) reportSessions.delete(k);
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify({ ok: true }));
+  }
+  if (reportUrl.pathname === '/diagnostics/reports/data' && req.method === 'GET') {
+    if (!REPORT_ADMIN_KEY || reportUrl.searchParams.get('key') !== REPORT_ADMIN_KEY) { res.writeHead(401); return res.end('Unauthorized'); }
+    const share = reportUrl.searchParams.get('share') || '', now = Date.now();
+    const sessions = [...reportSessions.values()].filter(x => x && reportSessions.has(share + ':' + x.sessionId)).filter(x => now - x.lastSeen < 2 * 60 * 60 * 1000).sort((a,b) => b.lastSeen - a.lastSeen);
+    const active = sessions.filter(x => x.active && now - x.lastSeen < 45000);
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify({ ok: true, activeViewers: active.length, totalSessions: sessions.length, sessions }));
+  }
+  if (reportUrl.pathname === '/diagnostics/reports' && req.method === 'GET') {
+    if (!REPORT_ADMIN_KEY || reportUrl.searchParams.get('key') !== REPORT_ADMIN_KEY) { res.writeHead(401, { 'Content-Type': 'text/plain' }); return res.end('Unauthorized'); }
+    const share = reportUrl.searchParams.get('share') || '';
+    const dataUrl = '/diagnostics/reports/data?key=' + encodeURIComponent(REPORT_ADMIN_KEY) + '&share=' + encodeURIComponent(share);
+    const html = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>JOKSTREAM Test Reports</title><style>body{margin:0;padding:18px;background:#090a08;color:#eee;font:14px system-ui}h1{color:#f0d15a}#count{font-size:30px;font-weight:800}article{padding:12px;margin:10px 0;border:1px solid #55451b;border-radius:10px;background:#14150f}small{color:#aaa}b{color:#f0d15a}</style><h1>JOKSTREAM · iPhone Live Test</h1><div>Active viewers</div><div id="count">0</div><div id="sessions"></div><script>async function refresh(){try{const r=await fetch(' + JSON.stringify(dataUrl) + ',{cache:"no-store"});const d=await r.json();document.getElementById("count").textContent=d.activeViewers+" / "+d.totalSessions+" sessions";document.getElementById("sessions").innerHTML=d.sessions.map(s=>"<article><b>"+(s.channel||"Channel")+"</b><p>"+(s.device||"Device")+" · "+(s.browser||"Browser")+" · "+(s.os||"")+"</p><p>Playback "+(s.playRatio??"—")+"% · Startup "+(s.startupMs==null?"—":(s.startupMs/1000).toFixed(1)+"s")+" · Rebuffers "+s.rebufferCount+"</p><p>Buffer avg "+(s.bufferAvg??"—")+"s · min "+(s.bufferMin??"—")+"s · Playing "+s.playingSeconds+"s · Buffering "+s.bufferingSeconds+"s</p><p>Network "+(s.network||"—")+" · "+(s.downlink??"—")+" Mbps · RTT "+(s.rtt??"—")+"ms · Recoveries "+s.recoverySuccesses+"/"+s.recoveryAttempts+"</p><small>Last update "+new Date(s.lastSeen).toLocaleTimeString()+" · "+(s.active?"ACTIVE":"ENDED")+(s.error?" · "+s.error:"")+"</small></article>").join("")||"<p>Waiting for the viewer to open the link…</p>"}catch(e){document.getElementById("sessions").textContent="Report refresh failed: "+e.message}}refresh();setInterval(refresh,5000);</script>';
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(html);
   }
   if (req.method !== 'GET' || !ALLOWED_ORIGINS.has(req.headers.origin)) {
     res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Forbidden');
