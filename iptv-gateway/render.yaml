@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: jokstream-iptv-gateway-test
+    runtime: image
+    image:
+      url: ghcr.io/euzu/tuliprox-alpine:latest
+    plan: free
+    region: frankfurt
+    envVars:
+      - key: TULIPROX_HOME
+        value: /app
+      - key: PORT
+        value: "10000"
+      - key: TZ
+        value: Europe/Madrid
+      - key: TULIPROX_UI_SECRET
+        generateValue: true
