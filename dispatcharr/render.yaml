@@ -1,9 +1,11 @@
 services:
   - type: web
     name: jokstream-iptv-core
-    runtime: image
-    image:
-      url: ghcr.io/dispatcharr/dispatcharr:latest
+    runtime: docker
+    repo: https://github.com/abdellahjoka-dev/JOKSTREAM
+    branch: dispatcharr-setup
+    rootDir: dispatcharr
+    dockerfilePath: Dockerfile
     plan: free
     region: frankfurt
     envVars:
