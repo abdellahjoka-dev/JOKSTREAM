@@ -6,11 +6,13 @@ This is a separate Tuliprox experiment. It does not modify the JOKSTREAM fronten
 
 Tuliprox is a single Rust service with embedded storage. Its current documentation describes Xtream/M3U inputs and outputs, a browser administration UI, scheduled refreshes, stream sharing, and disk-based playlist processing. The latter is specifically recommended by its documentation for very large playlists (over 500,000 entries) because it trades disk I/O for lower RAM use.
 
-The supplied playlist is very large, so this configuration enables `disk_based_processing: true` and disables parallel processing for the first controlled test.
+The supplied playlist is very large, so the persistent-VPS baseline in `config/config.yml` enables `disk_based_processing: true` and disables parallel processing for the first controlled test.
 
 ## Render test deployment
 
-The Blueprint is at `iptv-gateway/render.yaml`. It deploys the public prebuilt image `ghcr.io/euzu/tuliprox-alpine:latest` as one Free web service in Frankfurt.
+The isolated Render test is built from `Dockerfile` on branch `iptv-gateway-tuliprox-test`. The Dockerfile uses the official `ghcr.io/euzu/tuliprox-alpine:latest` image and adds a small TCP port adapter: Render routes web traffic to port 10000, while Tuliprox's built-in first-run setup wizard listens on port 8901.
+
+The startup wrapper launches the upstream setup wizard and forwards port 10000 to 8901. No provider credentials are included in this repository.
 
 Render Free is only for a temporary test:
 - 512 MiB RAM and one instance.
@@ -18,16 +20,15 @@ Render Free is only for a temporary test:
 - Its filesystem is ephemeral; local files are lost when it spins down, restarts, or redeploys.
 - Free services cannot attach persistent disks.
 
-Consequently, do not enter a production provider subscription or rely on this test service for continuous streaming. It is suitable only to verify that the image starts and the administration UI responds. A persistent production deployment needs a paid Render service with a disk or a VPS with persistent storage. No paid resource is provisioned by this repository.
+Consequently, do not enter a production provider subscription or rely on this test service for continuous streaming. It is suitable only to verify that the container starts and the administration setup page responds. A persistent production deployment needs a paid Render service with a disk or a VPS with persistent storage. No paid resource is provisioned by this repository.
 
 ## First-run sequence
 
-1. Deploy the Blueprint from the `iptv-gateway-tuliprox-test` branch using the file path `iptv-gateway/render.yaml`.
-2. Wait for the service to become Live and inspect its logs.
-3. Open its Render URL and complete the Tuliprox first-run setup.
-4. For a short connectivity test only, enter an authorized Xtream source and create one Xtream target.
-5. Keep the output in redirect mode initially. This avoids routing the video bytes through Render while validating the catalogue and one stream.
-6. Do not import the full large catalogue until the startup and memory behavior have been checked.
+1. Open the Render service URL after its deploy becomes Live.
+2. Complete Tuliprox's first-run setup and secure the administration UI.
+3. For a short connectivity test only, enter an authorized Xtream source and create one Xtream target.
+4. Keep the output in redirect mode initially. This avoids routing the video bytes through Render while validating the catalogue and one stream.
+5. Do not import the full large catalogue until startup, memory, and disk behavior have been checked.
 
 ## Daily provider credential changes
 
@@ -41,7 +42,7 @@ On a persistent VPS, copy this directory to the host, then:
 
 ```bash
 cp .env.example .env
-# Replace TULIPROX_UI_SECRET with: openssl rand -hex 32
+# Set TULIPROX_WEB_SECRET to a unique 64-character hex value.
 docker compose up -d
 docker compose logs -f --tail=100
 ```
