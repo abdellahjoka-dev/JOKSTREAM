@@ -217,3 +217,22 @@ Read-only inspection after the initial blueprint confirmed:
 ### Updated readiness gate
 
 The user should **not** enter provider details yet. First provision a persistent Tuliprox host and a protected HTTPS hostname, then verify the setup wizard/admin access. Next implement and test the isolated Worker integration against that stable Tuliprox output. Only then should the user enter the rotating original-provider credentials in Tuliprox's Source Editor.
+
+
+## 14. Implemented isolated baseline (2026-12-03)
+
+Branch: `implementation/cloudflare-engine-test`.
+
+- Added `cloudflare/engine/worker.js` with health, KV-cached Xtream categories/items compatibility routes, bounded page slicing, and a streaming response proxy that forwards Range headers and pipes the body.
+- Added D1 migration `cloudflare/engine/migrations/0001_catalog.sql` for categories, items, sync runs, and state.
+- Applied that migration to the existing isolated D1 database `jokstream-edge-catalog`; verified all four tables exist. No catalogue rows have been imported.
+- Deployed the baseline source to the existing isolated Worker `jokstream-edge-catalog-test` using its existing D1/KV/R2 bindings. No upstream secrets are configured. It is not yet a working provider integration.
+- The Worker source includes a ten-minute scheduled health-ping handler, but no cron trigger or health URL is configured yet. Configure only after the new Tuliprox service has a verified URL.
+- The catalogue endpoints currently fetch Xtream API arrays and cache them in KV. They do not yet persist catalogue data to D1 or create R2 snapshots. The authenticated refresh endpoint deliberately returns 501 until the exact Tuliprox response shape, pagination behavior, and payload limits are verified.
+- The stream proxy baseline pipes bodies and forwards Range headers, but HLS playlist URI rewriting, series episode-info resolution, durable import, R2 backup/restore, and full validation remain outstanding.
+
+### Corrected Tuliprox deployment model
+
+The user confirmed that Tuliprox is only the upstream-facing gateway and Cloudflare owns durable site data. Therefore the Tuliprox Render blueprint was revised to Free/no disk, with local embedded storage treated as reconstructible runtime working state under `/tmp/tuliprox`. Credential-free config templates are restored from Git and provider/output credentials are injected through Render environment variables. This avoids paying for a persistent disk, but it does not make Tuliprox itself stateless: it still needs its embedded local B+Tree data while running and must rebuild it after a restart.
+
+The revised Render Blueprint plan succeeded for a Free service with no persistent disk. It has not been approved/applied, and no service URL exists yet. The user must enter the three original-provider values directly in Render's secure Environment UI; do not request them in chat or commit them to GitHub.
