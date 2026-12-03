@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: jokstream-iptv-core
+    runtime: image
+    image:
+      url: ghcr.io/dispatcharr/dispatcharr:latest
+    plan: free
+    region: frankfurt
+    envVars:
+      - key: DISPATCHARR_ENV
+        value: aio
+      - key: REDIS_HOST
+        value: localhost
+      - key: CELERY_BROKER_URL
+        value: redis://localhost:6379/0
+      - key: DISPATCHARR_LOG_LEVEL
+        value: info
+      - key: TZ
+        value: Europe/Madrid
+      - key: DISPATCHARR_SETUP_ALLOWED_IP
+        sync: false
