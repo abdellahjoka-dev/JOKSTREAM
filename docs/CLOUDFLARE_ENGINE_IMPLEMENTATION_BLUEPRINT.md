@@ -198,3 +198,22 @@ Do not claim a phase passed until evidence exists.
 - No direct provider access from the website or Cloudflare Worker.
 - No full-library video mirroring to R2 without confirmed rights, storage budget, and explicit policy.
 - No P2P requirement for playback.
+
+
+## 13. Re-verified test infrastructure (2026-12-03)
+
+Read-only inspection after the initial blueprint confirmed:
+
+- Isolated Worker `jokstream-edge-catalog-test` exists and is bound to:
+  - D1 database `jokstream-edge-catalog` (database ID `94c4c73d-1b3e-4fa2-ae71-d3407c757781`).
+  - KV namespace `jokstream-edge-cache` (namespace ID `48b3731d9a9d4518a6a3d9a058b78aac`).
+  - R2 bucket `jokstream-edge-catalog`.
+- Its current code is only a health/schema bootstrap and catalog status endpoint. It does **not** yet connect to Tuliprox, import catalogue records, proxy streams, or run a refresh workflow.
+- No Tuliprox upstream credentials are configured on this test Worker.
+- The Render Tuliprox test service currently inspected is on the Free plan and has no persistent disk attached. It is not suitable for the final large catalogue/configuration state.
+- The separate Render image service is also Free and ephemeral. Do not enter the provider credentials there or rely on it for durable storage.
+- The prepared Tuliprox deployment branch is `abdellahjoka-dev/iptv-tuliprox-test:jokstream-tuliprox-engine`; it pins Tuliprox `3.3.216`, keeps provider inputs empty, generates stable local JWT/rewrite secrets on first boot, and uses a persistent `/var/data` home.
+
+### Updated readiness gate
+
+The user should **not** enter provider details yet. First provision a persistent Tuliprox host and a protected HTTPS hostname, then verify the setup wizard/admin access. Next implement and test the isolated Worker integration against that stable Tuliprox output. Only then should the user enter the rotating original-provider credentials in Tuliprox's Source Editor.
