@@ -1,63 +1,91 @@
-# JOKSTREAM IPTV Gateway — isolated Render test
+# JOKSTREAM IPTV Gateway — isolated Tuliprox test
 
-This is a separate Tuliprox experiment. It does not modify the JOKSTREAM frontend, `jokflix`, or the existing `jokstream-api`.
+This branch is isolated from the public JOKSTREAM site. It does not modify the frontend, `jokflix`, or the production `jokstream-api`.
 
-## Why Tuliprox
+## Correct topology
 
-Tuliprox is a single Rust service with embedded storage. Its current documentation describes Xtream/M3U inputs and outputs, a browser administration UI, scheduled refreshes, stream sharing, and disk-based playlist processing. The latter is specifically recommended by its documentation for very large playlists (over 500,000 entries) because it trades disk I/O for lower RAM use.
+```text
+Original Xtream provider
+        │ (Tuliprox only)
+        ▼
+Tuliprox — private Xtream/M3U gateway
+        │
+        ▼
+Cloudflare catalog/API layer — reads Tuliprox only
+        │
+        ▼
+JOKSTREAM viewers
+```
 
-The supplied playlist is very large, so the persistent-VPS baseline in `config/config.yml` enables `disk_based_processing: true` and disables parallel processing for the first controlled test.
+The original provider credentials must never be copied into Cloudflare, the website, or Git. Store them only in Tuliprox's protected input configuration. When credentials rotate, update the existing Tuliprox input while preserving its stable input and target names, then force a refresh and verify the resulting output.
 
-## Render test deployment
+## Latest playlist inspected: playlist_Seta6677_plus.m3u
 
-The isolated Render test is built from `Dockerfile` on branch `iptv-gateway-tuliprox-test`. The Dockerfile uses the official `ghcr.io/euzu/tuliprox-alpine:latest` image and adds a small TCP port adapter: Render routes web traffic to port 10000, while Tuliprox's built-in first-run setup wizard listens on port 8901.
+The newest supplied file was inspected locally. Its URLs and embedded credentials are intentionally not copied into this repository or this report.
 
-The startup wrapper launches the upstream setup wizard and forwards port 10000 to 8901. No provider credentials are included in this repository.
+| Measurement | Result |
+|---|---:|
+| File size | 273,202,930 bytes (about 261 MiB) |
+| `#EXTINF` entries | 1,125,979 |
+| Distinct `group-title` values | 221 |
+| `Series-*` groups | 507,956 entries |
+| `Movie-*` groups | 54,106 entries |
+| `Server*` groups | 549,505 entries (mixed; do not treat as a content type) |
+| `.mkv` URLs | 695,759 |
+| `.mp4` URLs | 336,562 |
+| `.avi` URLs | 49,388 |
+| `.ts` URLs | 43,428 |
 
-Render Free is only for a temporary test:
-- 512 MiB RAM and one instance.
-- The service spins down after 15 minutes without inbound traffic.
-- Its filesystem is ephemeral; local files are lost when it spins down, restarts, or redeploys.
-- Free services cannot attach persistent disks.
+Important classification notes:
+- The playlist is a mixed M3U catalogue, not a pure live-channel list.
+- `Series-*` and `Movie-*` group names are useful initial hints, not proof that every row is correctly typed.
+- `Server 1`, `Server 1 NEW`, `Server 2`, and similar groups are mixed server buckets, not genres or content types. Their entries must be classified from metadata, URL suffix, and provider API evidence before being exposed to viewers.
+- A `.ts` suffix alone does not prove a row is Live; some providers also use TS for VOD.
+- The source file did not expose a reliable SxxExx pattern in the tested title/URL scan. Do not fabricate season/episode relationships. Prefer Tuliprox Xtream metadata when available; otherwise preserve the raw title and group until a verified mapping exists.
+- Keep original logo URLs as metadata, but let Tuliprox rewrite/cache them. Never expose source credentials embedded in URLs.
 
-Consequently, do not enter a production provider subscription or rely on this test service for continuous streaming. It is suitable only to verify that the container starts and the administration setup page responds. A persistent production deployment needs a paid Render service with a disk or a VPS with persistent storage. No paid resource is provisioned by this repository.
+## Scale and hosting warning
 
-## First-run sequence
+This playlist contains over 1.1 million entries. Do not import it into the current Render Free instance. The Free service has 512 MiB RAM, sleeps after inactivity, and has ephemeral storage; it is only a startup/setup smoke test. It is not suitable for this catalogue, persistent credentials, or live streaming.
 
-1. Open the Render service URL after its deploy becomes Live.
-2. Complete Tuliprox's first-run setup and secure the administration UI.
-3. For a short connectivity test only, enter an authorized Xtream source and create one Xtream target.
-4. Keep the output in redirect mode initially. This avoids routing the video bytes through Render while validating the catalogue and one stream.
-5. Do not import the full large catalogue until startup, memory, and disk behavior have been checked.
+The persistent-VPS baseline in `config/config.yml` uses Tuliprox's disk-based processing and disables parallel processing for the first large import. Start with a controlled import and measure memory, disk, import time, and restart recovery before enabling more concurrency. The configuration is a VPS baseline; the current Render setup-mode container does not mount it.
 
-## Daily provider credential changes
+## Tuliprox streaming configuration
 
-The intended production workflow is to edit the existing Xtream input in Tuliprox's Web UI when the provider sends a new Server URL, Username, and Password, then run Force Update and verify the update result. Keep the input and target names stable so the site-facing output can remain stable.
+The config keeps stream buffering disabled initially to avoid unnecessary RAM use. It enables initial connection retries, a stable rewrite secret, resource caching, and HLS session continuity. It does **not** enable the HLS segment cache or shared-stream fan-out globally yet.
 
-This Render Free test cannot reliably retain those changes across sleep/restart because its filesystem is ephemeral. Persistent credential and catalogue storage must be added before treating the service as a real gateway.
+Shared live streams are configured on the target's `source.yml` options, not by adding an invented key to the global config. Enable MPEG-TS/HLS sharing only after the actual source format is identified and memory capacity is measured. MPEG-TS shared streams require at least about 12 MiB RAM per active shared channel, so enabling it for hundreds of channels on a small instance can exhaust memory.
 
-## Local Docker deployment
+## AAC / iPhone audio compatibility
 
-On a persistent VPS, copy this directory to the host, then:
+Tuliprox is a playlist and stream gateway; it does not perform general-purpose audio transcoding. Changing an M3U setting or wrapping a TS URL as HLS will not convert AC-3/E-AC-3/unsupported AAC profiles into iPhone-compatible audio.
+
+The previous iPhone/Safari investigation identified the safe playback requirements:
+1. Safari on iPhone should receive native HLS through the HTML video element; do not rely on hls.js as the only playback path on iOS.
+2. Prefer AAC-LC, stereo (2 channels), 48 kHz audio in an HLS-compatible transport. Do not assume the provider's audio codec is AAC-LC just because the stream plays on Android or a desktop player.
+3. Probe representative source channels with FFprobe before deciding whether transcoding is required. Record codec, profile, sample rate, channel count, container, and whether the stream is TS or HLS.
+4. If the source uses AC-3/E-AC-3 or an AAC profile Safari cannot decode, test Dispatcharr's built-in `Web Player (AAC Audio)` output profile as a separate, isolated experiment. Dispatcharr documents an output-profile path that transcodes AC-3 to AAC for browser/mobile clients, with one shared transcode process per active channel/profile pair. Keep the original/native output untouched for other IPTV clients.
+5. Dispatcharr output profiles require FFmpeg `pipe:0` input and `pipe:1` output and MPEG-TS output. Start with the built-in profile instead of inventing a custom FFmpeg command. Validate on a real iPhone Safari session before considering integration.
+
+Do not insert Dispatcharr into the agreed production path yet: the Cloudflare layer must continue to pull only from Tuliprox. Dispatcharr is an isolated AAC feasibility test, not a production dependency. If the test proves necessary, design the iPhone-specific delivery route separately without changing the existing JOKSTREAM live player or production Worker until verified.
+
+## First controlled rollout
+
+1. Run Tuliprox on persistent storage, not Render Free, for the full import.
+2. Configure one Xtream input using the current provider credentials only inside Tuliprox.
+3. Create a stable Xtream target and verify Live, Movies, Series, seasons, episodes, and artwork.
+4. Import a small representative subset first; then scale up with disk-based processing.
+5. Test one TS live stream, one HLS live stream if available, one movie, and one episode.
+6. Probe audio codecs and run the isolated iPhone AAC test described above.
+7. Only after these checks should Cloudflare be configured to ingest Tuliprox's output. Do not change production `jokstream-api` or `jokflix` in this phase.
+
+## Local persistent Docker deployment
+
+Copy `.env.example` to `.env`, set both secrets to unique random values, then run:
 
 ```bash
-cp .env.example .env
-# Set TULIPROX_WEB_SECRET to a unique 64-character hex value.
 docker compose up -d
 docker compose logs -f --tail=100
 ```
 
-Open `http://localhost:8901`. The bind-mounted `config`, `data`, `cache`, and `backup` directories survive container restarts on the VPS.
-
-## JOKSTREAM integration — not enabled
-
-Do not change the production JOKSTREAM API endpoints during this phase. After a persistent deployment is available, test the gateway's Xtream output separately and verify:
-- initial catalogue import completes without OOM;
-- a second refresh reuses cached data as expected;
-- new credentials and Force Update work;
-- renamed channels and new VOD/series episodes are reflected;
-- live playback works in the existing browser player and on iPhone;
-- simultaneous viewers stay within provider and VPS connection/bandwidth limits;
-- restart/redeploy preserves the catalogue and credentials.
-
-A proxy cannot guarantee uninterrupted playback by itself. Provider limits, source-stream stability, VPS network capacity, and reverse-proxy bandwidth remain independent constraints.
+Use a persistent host volume for `config`, `data`, `cache`, and `backup`. Never commit `.env`, provider URLs, usernames, passwords, or exported playlists.
