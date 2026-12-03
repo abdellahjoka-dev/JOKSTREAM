@@ -1,0 +1,12 @@
+# Provider credentials, generated configuration, indexes and cache
+.env
+config/source.yml
+config/api-proxy.yml
+config/mapping.yml
+config/template.yml
+config/user.txt
+data/
+cache/
+backup/
+*.db
+*.db-*
