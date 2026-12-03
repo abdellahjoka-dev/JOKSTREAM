@@ -10,7 +10,7 @@ services:
       - key: TULIPROX_HOME
         value: /app
       - key: PORT
-        value: "10000"
+        value: "8901"
       - key: TZ
         value: Europe/Madrid
       - key: TULIPROX_UI_SECRET
