@@ -1,0 +1,17 @@
+api:
+  host: 0.0.0.0
+  port: 8901
+  web_root: ./web
+
+storage_dir: ./data
+
+# Large provider catalogues should be processed from disk, not held fully in RAM.
+disk_based_processing: true
+
+# Do not automatically hammer the provider on every container restart.
+# Run the first sync manually after entering valid credentials in the Web UI.
+update_on_boot: false
+
+web_ui:
+  enabled: true
+  user_ui_enabled: false
