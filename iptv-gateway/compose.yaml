@@ -7,12 +7,10 @@ services:
     environment:
       TZ: ${TZ:-Europe/Madrid}
       TULIPROX_HOME: /app
-      PORT: "10000"
-      TULIPROX_UI_SECRET: ${TULIPROX_UI_SECRET:?Set a unique secret in .env}
     volumes:
       - ./config:/app/config
       - ./data:/app/data
       - ./cache:/app/cache
       - ./backup:/app/backup
     ports:
-      - "8901:10000"
+      - "8901:8901"
