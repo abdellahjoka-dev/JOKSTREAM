@@ -5,7 +5,11 @@ const EXTENSIONS = new Set(["ts", "m3u8", "mp4", "mkv", "avi"]);
 function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), { status, headers: { ...JSON_HEADERS, ...extra } });
 }
-function cleanBase(value) { return String(value || "").replace(/\\/+$/, ""); }
+function cleanBase(value) {
+  let result = String(value || "");
+  while (result.endsWith("/")) result = result.slice(0, -1);
+  return result;
+}
 function credentials(env) {
   if (!env.TULIPROX_BASE_URL || !env.TULIPROX_USERNAME || !env.TULIPROX_PASSWORD) throw new Error("TULIPROX_NOT_CONFIGURED");
   return { base: cleanBase(env.TULIPROX_BASE_URL), username: env.TULIPROX_USERNAME, password: env.TULIPROX_PASSWORD };
@@ -35,11 +39,14 @@ function actions(kind) {
 }
 async function proxyStream(request, env, url) {
   const c = credentials(env);
-  const match = url.pathname.match(/^\\/stream\\/(live|movie|series)\\/([A-Za-z0-9_-]+)\\.([A-Za-z0-9]+)$/);
-  if (!match) return json({ ok: false, error: "invalid_stream_path" }, 400);
-  const kind = match[1], id = match[2], ext = match[3];
-  if (!EXTENSIONS.has(ext)) return json({ ok: false, error: "unsupported_extension" }, 400);
-  const route = kind === "live" ? "live" : kind === "movie" ? "movie" : "series";
+  const parts = url.pathname.split("/").filter(Boolean);
+  if (parts.length !== 4 || parts[0] !== "stream" || !KINDS.has(parts[1])) return json({ ok: false, error: "invalid_stream_path" }, 400);
+  const fileParts = parts[3].split(".");
+  if (fileParts.length !== 2) return json({ ok: false, error: "invalid_stream_path" }, 400);
+  const id = fileParts[0], ext = fileParts[1];
+  if (!id || !id.split("").every(ch => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-".includes(ch)) || !EXTENSIONS.has(ext))
+    return json({ ok: false, error: "unsupported_stream_identifier" }, 400);
+  const route = parts[1] === "live" ? "live" : parts[1] === "movie" ? "movie" : "series";
   const target = new URL(c.base + "/" + route + "/" + encodeURIComponent(c.username) + "/" + encodeURIComponent(c.password) + "/" + id + "." + ext);
   const headers = new Headers();
   ["range", "if-range", "user-agent", "accept"].forEach(n => { const v = request.headers.get(n); if (v) headers.set(n, v); });
