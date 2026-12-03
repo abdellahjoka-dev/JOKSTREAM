@@ -1,5 +1,6 @@
-# Baseline for a persistent VPS deployment.
-# Render's temporary setup-mode test uses the upstream image's first-run wizard.
+# Persistent-VPS baseline for Tuliprox 3.3.x.
+# The current Render Free service is still an isolated setup-mode smoke test;
+# it does not mount this file and must not ingest the full playlist.
 process_parallel: false
 disk_based_processing: true
 storage_dir: ./data
@@ -21,3 +22,28 @@ log:
   sanitize_sensitive_info: true
   log_active_user: false
   log_level: info
+
+# Stable secret is required for signed/re-written resource URLs.
+# Generate once with: openssl rand -hex 16
+# Keep the same value across restarts and deployments.
+reverse_proxy:
+  resource_rewrite_disabled: false
+  rewrite_secret: ${env:TULIPROX_REWRITE_SECRET}
+  stream:
+    retry: true
+    buffer:
+      enabled: false
+      size: 0
+    hls_session_ttl_secs: 30
+    catchup_session_ttl_secs: 45
+    hls_wrap_media_playlist: true
+    shared_burst_buffer_mb: 12
+    metrics_enabled: false
+  cache:
+    enabled: true
+    size: 1GB
+    directory: ./cache
+  resource_retry:
+    max_attempts: 3
+    backoff_millis: 250
+    backoff_multiplier: 1.5
