@@ -1,0 +1,17 @@
+services:
+  tuliprox:
+    image: ghcr.io/euzu/tuliprox-alpine:latest
+    container_name: jokstream-iptv-gateway
+    working_dir: /app
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+      TULIPROX_HOME: /app
+    volumes:
+      - ./config:/app/config
+      - ./data:/app/data
+      - ./cache:/app/cache
+      - ./backup:/app/backup
+    ports:
+      # Keep the admin/API port private. Put it behind HTTPS or use an SSH tunnel.
+      - "127.0.0.1:8901:8901"
