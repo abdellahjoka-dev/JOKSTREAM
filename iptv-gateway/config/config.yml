@@ -36,7 +36,6 @@ reverse_proxy:
       size: 0
     hls_session_ttl_secs: 30
     catchup_session_ttl_secs: 45
-    hls_wrap_media_playlist: true
     shared_burst_buffer_mb: 12
     metrics_enabled: false
   cache:
