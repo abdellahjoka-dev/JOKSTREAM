@@ -1,21 +1,21 @@
-# Tuliprox configuration for the isolated Render test.
-# Render's web service listens on port 10000.
+# Baseline for a persistent VPS deployment.
+# Render's temporary setup-mode test uses the upstream image's first-run wizard.
 process_parallel: false
 disk_based_processing: true
-storage_dir: ${env:TULIPROX_HOME}/data
-backup_dir: ${env:TULIPROX_HOME}/backup
+storage_dir: ./data
+backup_dir: ./backup
 update_on_boot: false
 api:
   host: 0.0.0.0
-  port: 10000
-  web_root: ${env:TULIPROX_HOME}/web
+  port: 8901
+  web_root: ./web
 web_ui:
   enabled: true
   user_ui_enabled: true
   auth:
     enabled: true
     issuer: tuliprox
-    secret: ${env:TULIPROX_UI_SECRET}
+    secret: ${env:TULIPROX_WEB_SECRET}
     userfile: user.txt
 log:
   sanitize_sensitive_info: true
