@@ -1,17 +1,23 @@
+# Tuliprox configuration for the isolated Render test.
+# Render's web service listens on port 10000.
+process_parallel: false
+disk_based_processing: true
+storage_dir: ${env:TULIPROX_HOME}/data
+backup_dir: ${env:TULIPROX_HOME}/backup
+update_on_boot: false
 api:
   host: 0.0.0.0
-  port: 8901
-  web_root: ./web
-
-storage_dir: ./data
-
-# Large provider catalogues should be processed from disk, not held fully in RAM.
-disk_based_processing: true
-
-# Do not automatically hammer the provider on every container restart.
-# Run the first sync manually after entering valid credentials in the Web UI.
-update_on_boot: false
-
+  port: 10000
+  web_root: ${env:TULIPROX_HOME}/web
 web_ui:
   enabled: true
-  user_ui_enabled: false
+  user_ui_enabled: true
+  auth:
+    enabled: true
+    issuer: tuliprox
+    secret: ${env:TULIPROX_UI_SECRET}
+    userfile: user.txt
+log:
+  sanitize_sensitive_info: true
+  log_active_user: false
+  log_level: info
