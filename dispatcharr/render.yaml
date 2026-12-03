@@ -19,5 +19,11 @@ services:
         value: info
       - key: TZ
         value: Europe/Madrid
+      - key: UWSGI_WORKERS
+        value: "1"
+      - key: CELERY_MAX_WORKERS
+        value: "1"
+      - key: CELERY_MIN_WORKERS
+        value: "1"
       - key: DISPATCHARR_SETUP_ALLOWED_IP
         sync: false
