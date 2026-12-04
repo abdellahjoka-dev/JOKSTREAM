@@ -76,6 +76,7 @@ async function saveCategoryAndItems(env, kind, category, rows, runStartedAt) {
   ).bind(kind, category.id, category.name, now).run();
 
   const normalized = rows.map(row => itemRow(kind, row)).filter(Boolean);
+  if (rows.length > 0 && normalized.length === 0) throw new Error("TULIPROX_INVALID_ITEM_SHAPE");
   for (let i = 0; i < normalized.length; i += INSERT_BATCH_SIZE) {
     const chunk = normalized.slice(i, i + INSERT_BATCH_SIZE);
     const statements = chunk.map(item => env.DB.prepare(
@@ -98,6 +99,7 @@ async function saveCategoryAndItems(env, kind, category, rows, runStartedAt) {
 async function startSync(env, kind) {
   const map = actions(kind);
   const categories = await tuliproxJson(env, map.categories);
+  if (categories.length === 0) throw new Error("TULIPROX_CATALOGUE_NOT_READY");
   const normalized = categories.map(categoryRow);
   if (normalized.some(row => !row)) throw new Error("TULIPROX_INVALID_CATEGORY_SHAPE");
   const runId = crypto.randomUUID();
@@ -108,6 +110,8 @@ async function startSync(env, kind) {
   return { runId, categoryCount: normalized.length };
 }
 async function finishSync(env, state) {
+  const previous = await getState(env, "catalog_ready:" + state.kind);
+  if (state.itemCount === 0 && previous?.itemCount > 0) throw new Error("EMPTY_REFRESH_REFUSED");
   // Remove rows not touched by this completed snapshot; never prune during a partial run.
   await env.DB.prepare("DELETE FROM catalog_streams WHERE media_type=? AND julianday(updated_at)<julianday(?)")
     .bind(state.kind, state.startedAt).run();
