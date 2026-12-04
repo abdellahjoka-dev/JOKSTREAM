@@ -102,10 +102,13 @@ async function startSync(env, kind) {
   if (categories.length === 0) throw new Error("TULIPROX_CATALOGUE_NOT_READY");
   const normalized = categories.map(categoryRow);
   if (normalized.some(row => !row)) throw new Error("TULIPROX_INVALID_CATEGORY_SHAPE");
-  const runId = crypto.randomUUID();
   const startedAt = new Date().toISOString();
-  await env.DB.prepare("INSERT INTO catalog_sync_runs (id,started_at,status,details) VALUES (?,?,?,?)")
-    .bind(runId, startedAt, "running", JSON.stringify({ kind, categoryCount: normalized.length, completedCategories: 0, itemCount: 0 })).run();
+  // catalog_sync_runs.id is an INTEGER PRIMARY KEY AUTOINCREMENT in the
+  // provisioned D1 schema. Never insert a UUID into that column.
+  const inserted = await env.DB.prepare("INSERT INTO catalog_sync_runs (started_at,status,details) VALUES (?,?,?)")
+    .bind(startedAt, "running", JSON.stringify({ kind, categoryCount: normalized.length, completedCategories: 0, itemCount: 0 })).run();
+  const runId = String(inserted.meta?.last_row_id ?? "");
+  if (!/^\\d+$/.test(runId) || runId === "0") throw new Error("SYNC_RUN_ID_NOT_CREATED");
   await putState(env, "sync:" + kind, { runId, kind, startedAt, categories: normalized, cursor: 0, itemCount: 0, completedCategories: 0 });
   return { runId, categoryCount: normalized.length };
 }
@@ -122,7 +125,7 @@ async function finishSync(env, state) {
     categoryCount: state.categories.length, itemCount: state.itemCount
   });
   await env.DB.prepare("UPDATE catalog_sync_runs SET finished_at=?,status='complete',details=? WHERE id=?")
-    .bind(new Date().toISOString(), JSON.stringify({ kind: state.kind, categoryCount: state.categories.length, completedCategories: state.completedCategories, itemCount: state.itemCount }), state.runId).run();
+    .bind(new Date().toISOString(), JSON.stringify({ kind: state.kind, categoryCount: state.categories.length, completedCategories: state.completedCategories, itemCount: state.itemCount }), Number(state.runId)).run();
   state.done = true;
   await putState(env, "sync:" + state.kind, state);
   await env.CACHE.put("catalog:ready:" + state.kind, "1", { expirationTtl: 86400 });
