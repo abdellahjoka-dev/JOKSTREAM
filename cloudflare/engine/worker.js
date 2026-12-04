@@ -1,6 +1,6 @@
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const KINDS = new Set(["live"]);
-const SYNC_BATCH_CATEGORIES = 8;
+const SYNC_BATCH_CATEGORIES = 20;
 const INSERT_BATCH_SIZE = 200;
 
 function json(data, status = 200, extra = {}) {
