@@ -61,7 +61,7 @@ function itemRow(kind, row) {
     id: String(id),
     name: String(name),
     categoryId: row.category_id === undefined || row.category_id === null ? null : String(row.category_id),
-    icon: row.stream_icon ?? row.cover ?? row.cover_big ?? null,
+    icon: row.stream_icon ? ("/resource/" + kind + "/" + encodeURIComponent(String(id)) + "/logo") : null,
     epg: row.epg_channel_id ?? null,
     added: row.added === undefined || row.added === null ? null : String(row.added),
     extension: row.container_extension ?? null
@@ -209,7 +209,7 @@ async function d1PublicApi(url, env) {
     .bind(...binds, limit, (page - 1) * limit).all();
   const payload = { ok: true, kind, page, limit, total: count?.total || 0, pages: Math.ceil((count?.total || 0) / limit),
     items: (rows.results || []).map(row => ({ stream_id: row.stream_id, name: row.name, category_id: row.category_id,
-      stream_icon: row.stream_icon, epg_channel_id: row.epg_channel_id, added: row.added, container_extension: row.container_extension })) };
+      stream_icon: row.stream_icon ? new URL(row.stream_icon, url.origin).toString() : null, epg_channel_id: row.epg_channel_id, added: row.added, container_extension: row.container_extension })) };
   await env.CACHE.put(cacheKey, JSON.stringify(payload), { expirationTtl: 180 });
   return json(payload, 200, { "cache-control": "public, max-age=60, s-maxage=180", "x-jokstream-cache": "MISS" });
 }
@@ -233,6 +233,30 @@ async function proxyStream(request, env, url) {
   });
   for (const [name, value] of Object.entries(CORS_HEADERS)) out.set(name, value);
   out.set("cache-control", "no-store");
+  out.set("x-content-type-options", "nosniff");
+  return new Response(upstream.body, { status: upstream.status, headers: out });
+}
+async function proxyResource(request, env, url) {
+  const parts = url.pathname.split("/").filter(Boolean);
+  if (parts.length !== 4 || parts[0] !== "resource" || parts[1] !== "live" || parts[3] !== "logo")
+    return json({ ok: false, error: "invalid_resource_path" }, 400);
+  const id = parts[2];
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) return json({ ok: false, error: "invalid_resource_identifier" }, 400);
+  const c = credentials(env);
+  const target = new URL(c.base + "/resource/live/" + encodeURIComponent(c.username) + "/" +
+    encodeURIComponent(c.password) + "/" + id + "/logo");
+  const headers = new Headers();
+  const accept = request.headers.get("accept");
+  if (accept) headers.set("accept", accept);
+  headers.set("user-agent", "JOKSTREAM-Engine/1.1");
+  const upstream = await fetch(target, { method: request.method === "HEAD" ? "HEAD" : "GET", headers, redirect: "follow" });
+  const out = new Headers();
+  for (const [name, value] of Object.entries(CORS_HEADERS)) out.set(name, value);
+  for (const name of ["content-type", "content-length", "etag", "last-modified"]) {
+    const value = upstream.headers.get(name);
+    if (value) out.set(name, value);
+  }
+  out.set("cache-control", upstream.ok ? "public, max-age=86400, s-maxage=604800" : "no-store");
   out.set("x-content-type-options", "nosniff");
   return new Response(upstream.body, { status: upstream.status, headers: out });
 }
@@ -272,6 +296,10 @@ export default {
     if (url.pathname === "/health" || url.pathname === "/api/v1/health") {
       try { return json({ ...(await health(env)), request_id: requestId }); }
       catch { return json({ ok: false, error: "storage_unavailable", request_id: requestId }, 503); }
+    }
+    if (url.pathname.startsWith("/resource/")) {
+      try { return await proxyResource(request, env, url); }
+      catch { return json({ ok: false, error: "resource_unavailable", request_id: requestId }, 502); }
     }
     if (url.pathname.startsWith("/stream/")) {
       try { return await proxyStream(request, env, url); }
