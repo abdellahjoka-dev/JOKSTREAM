@@ -85,15 +85,8 @@ async function saveCategoryAndItems(env, kind, category, rows, runStartedAt) {
     await env.DB.batch(statements);
   }
 
-  // A compressed per-category archive is retained for later recovery/restore.
-  if (env.ARCHIVE) {
-    const archivePayload = JSON.stringify({ version: 1, kind, category, generatedAt: now, items: normalized });
-    const stream = new Response(archivePayload).body.pipeThrough(new CompressionStream("gzip"));
-    await env.ARCHIVE.put("catalog/v1/" + kind + "/categories/" + encodeURIComponent(category.id) + ".json.gz", stream, {
-      httpMetadata: { contentType: "application/json", contentEncoding: "gzip" },
-      customMetadata: { mediaType: kind, categoryId: category.id, itemCount: String(normalized.length), runStartedAt }
-    });
-  }
+  // R2 archiving is deliberately kept out of the critical sync path.
+  // D1 must continue syncing even if optional archive storage is slow or unavailable.
   return normalized.length;
 }
 async function startSync(env, kind) {
@@ -142,17 +135,23 @@ async function refreshBatchUnlocked(env, kind) {
   }
   const map = actions(kind);
   const stopAt = Math.min(state.cursor + SYNC_BATCH_CATEGORIES, state.categories.length);
-  for (; state.cursor < stopAt; state.cursor++) {
+  for (; state.cursor < stopAt;) {
     const category = state.categories[state.cursor];
     const rows = await tuliproxJson(env, map.items, category.id);
     const count = await saveCategoryAndItems(env, kind, category, rows, state.startedAt);
     state.itemCount += count;
     state.completedCategories += 1;
+    state.cursor += 1;
+    // Persist the next category before beginning another one. This makes retries resumable.
     await putState(env, "sync:" + kind, state);
   }
   const done = state.cursor >= state.categories.length;
   if (done) await finishSync(env, state);
-  else await putState(env, "sync:" + kind, state);
+  else {
+    await putState(env, "sync:" + kind, state);
+    await env.DB.prepare("UPDATE catalog_sync_runs SET details=? WHERE id=?")
+      .bind(JSON.stringify({ kind, categoryCount: state.categories.length, completedCategories: state.completedCategories, itemCount: state.itemCount, cursor: state.cursor }), Number(state.runId)).run();
+  }
   return { ok: true, kind, runId: state.runId, done, nextCategory: done ? null : state.categories[state.cursor]?.name,
     completedCategories: state.completedCategories, categoryCount: state.categories.length, itemCount: state.itemCount };
 }
