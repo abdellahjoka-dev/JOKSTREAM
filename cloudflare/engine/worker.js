@@ -124,7 +124,7 @@ async function finishSync(env, state) {
   await env.CACHE.put("catalog:ready:" + state.kind, "1", { expirationTtl: 86400 });
   await env.CACHE.put("catalog:categories:" + state.kind, JSON.stringify(state.categories), { expirationTtl: 86400 });
 }
-async function refreshBatch(env, kind) {
+async function refreshBatchUnlocked(env, kind) {
   let state = await getState(env, "sync:" + kind);
   if (!state || state.done) {
     const started = await startSync(env, kind);
@@ -147,6 +147,21 @@ async function refreshBatch(env, kind) {
   else await putState(env, "sync:" + kind, state);
   return { ok: true, kind, runId: state.runId, done, nextCategory: done ? null : state.categories[state.cursor]?.name,
     completedCategories: state.completedCategories, categoryCount: state.categories.length, itemCount: state.itemCount };
+}
+async function refreshBatch(env, kind) {
+  const lockKey = "sync_lock:" + kind;
+  const owner = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT INTO catalog_state (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE julianday(catalog_state.updated_at)<julianday('now','-2 minutes')"
+  ).bind(lockKey, owner, now).run();
+  const lock = await env.DB.prepare("SELECT value FROM catalog_state WHERE key=?").bind(lockKey).first();
+  if (lock?.value !== owner) return { ok: false, busy: true, kind, message: "A catalogue sync batch is already running." };
+  try {
+    return await refreshBatchUnlocked(env, kind);
+  } finally {
+    await env.DB.prepare("DELETE FROM catalog_state WHERE key=? AND value=?").bind(lockKey, owner).run();
+  }
 }
 async function d1PublicApi(url, env) {
   const p = url.pathname.split("/").filter(Boolean);
