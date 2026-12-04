@@ -108,7 +108,8 @@ async function startSync(env, kind) {
   const inserted = await env.DB.prepare("INSERT INTO catalog_sync_runs (started_at,status,details) VALUES (?,?,?) RETURNING id")
     .bind(startedAt, "running", JSON.stringify({ kind, categoryCount: normalized.length, completedCategories: 0, itemCount: 0 })).first();
   const runId = String(inserted?.id ?? "");
-  if (!/^\\d+$/.test(runId) || runId === "0") throw new Error("SYNC_RUN_ID_NOT_CREATED");
+  const runIdNumber = Number(runId);
+  if (!Number.isSafeInteger(runIdNumber) || runIdNumber <= 0) throw new Error("SYNC_RUN_ID_NOT_CREATED");
   await putState(env, "sync:" + kind, { runId, kind, startedAt, categories: normalized, cursor: 0, itemCount: 0, completedCategories: 0 });
   return { runId, categoryCount: normalized.length };
 }
