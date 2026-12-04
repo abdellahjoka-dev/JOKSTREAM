@@ -130,7 +130,7 @@ async function finishSync(env, state) {
 }
 async function refreshBatchUnlocked(env, kind) {
   let state = await getState(env, "sync:" + kind);
-  if (!state || state.done) {
+  if (!state || state.done || state.cursor >= state.categories.length) {
     const started = await startSync(env, kind);
     state = await getState(env, "sync:" + kind);
     if (!state) throw new Error("SYNC_STATE_NOT_SAVED");
