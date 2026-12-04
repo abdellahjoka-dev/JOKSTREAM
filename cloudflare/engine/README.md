@@ -37,7 +37,7 @@ For each completed category, a gzip JSON archive is written to R2 under `catalog
 - `GET /api/v1/{live|movie|series}/items?page=1&limit=50&category=&q=`
 - `GET /stream/{live|movie|series}/{id}.{ts|m3u8|mp4|mkv|avi}`
 
-Catalogue API reads D1 after a media type has completed its first sync. Until then, it returns `503 catalogue_sync_pending`; it does not silently fetch the entire upstream catalogue as a fallback. Item pages are served from D1 with SQL pagination/search. Live stream bytes are always passed through and are never cached in KV or R2.
+Catalogue API reads D1 after a media type has completed its first sync. Until then, it returns `503 catalogue_sync_pending`; it does not silently fetch the entire upstream catalogue as a fallback. Item pages are served from D1 with SQL pagination/search and cached in KV under run-versioned keys (so a new completed sync naturally invalidates old pages). Live stream bytes are always passed through and are never cached in KV or R2.
 
 ## Current scope and known boundaries
 
