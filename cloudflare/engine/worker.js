@@ -1,10 +1,17 @@
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+const CORS_HEADERS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, HEAD, POST, OPTIONS",
+  "access-control-allow-headers": "authorization, content-type, range, if-range, user-agent, accept",
+  "access-control-expose-headers": "accept-ranges, content-range, content-length, content-type, etag, last-modified, x-jokstream-cache",
+  "access-control-max-age": "86400"
+};
 const KINDS = new Set(["live"]);
 const SYNC_BATCH_CATEGORIES = 20;
 const INSERT_BATCH_SIZE = 200;
 
 function json(data, status = 200, extra = {}) {
-  return new Response(JSON.stringify(data), { status, headers: { ...JSON_HEADERS, ...extra } });
+  return new Response(JSON.stringify(data), { status, headers: { ...JSON_HEADERS, ...CORS_HEADERS, ...extra } });
 }
 function cleanBase(value) {
   let result = String(value || "").trim();
@@ -224,6 +231,7 @@ async function proxyStream(request, env, url) {
   ["content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag"].forEach(name => {
     const value = upstream.headers.get(name); if (value) out.set(name, value);
   });
+  for (const [name, value] of Object.entries(CORS_HEADERS)) out.set(name, value);
   out.set("cache-control", "no-store");
   out.set("x-content-type-options", "nosniff");
   return new Response(upstream.body, { status: upstream.status, headers: out });
@@ -259,6 +267,7 @@ export default {
     })());
   },
   async fetch(request, env) {
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
     const url = new URL(request.url), requestId = crypto.randomUUID();
     if (url.pathname === "/health" || url.pathname === "/api/v1/health") {
       try { return json({ ...(await health(env)), request_id: requestId }); }
