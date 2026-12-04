@@ -169,16 +169,23 @@ async function d1PublicApi(url, env) {
   const kind = p[2], ready = await getState(env, "catalog_ready:" + kind);
   if (!ready?.ready) return json({ ok: false, error: "catalogue_sync_pending", kind }, 503);
   if (p[3] === "categories") {
+    const cacheKey = "public:v1:" + kind + ":" + ready.runId + ":categories";
+    const cached = await env.CACHE.get(cacheKey, "json");
+    if (cached) return json(cached, 200, { "cache-control": "public, max-age=300, s-maxage=900", "x-jokstream-cache": "HIT" });
     const result = await env.DB.prepare("SELECT category_id,category_name FROM catalog_categories WHERE media_type=? ORDER BY category_name COLLATE NOCASE")
       .bind(kind).all();
-    return json({ ok: true, kind, data: (result.results || []).map(row => ({ category_id: row.category_id, category_name: row.category_name })) },
-      200, { "cache-control": "public, max-age=300, s-maxage=900, stale-while-revalidate=3600" });
+    const payload = { ok: true, kind, data: (result.results || []).map(row => ({ category_id: row.category_id, category_name: row.category_name })) };
+    await env.CACHE.put(cacheKey, JSON.stringify(payload), { expirationTtl: 900 });
+    return json(payload, 200, { "cache-control": "public, max-age=300, s-maxage=900", "x-jokstream-cache": "MISS" });
   }
   if (p[3] !== "items") return null;
   const page = Math.max(1, Math.min(100000, Number(url.searchParams.get("page") || 1)));
   const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit") || 50)));
   const category = url.searchParams.get("category") || "";
   const query = (url.searchParams.get("q") || "").trim().slice(0, 100);
+  const cacheKey = "public:v1:" + kind + ":" + ready.runId + ":items:" + page + ":" + limit + ":" + encodeURIComponent(category) + ":" + encodeURIComponent(query.toLowerCase());
+  const cached = await env.CACHE.get(cacheKey, "json");
+  if (cached) return json(cached, 200, { "cache-control": "public, max-age=60, s-maxage=180", "x-jokstream-cache": "HIT" });
   const where = ["media_type=?"], binds = [kind];
   if (category) { where.push("category_id=?"); binds.push(category); }
   if (query) { where.push("name LIKE ?"); binds.push("%" + query + "%"); }
@@ -186,10 +193,11 @@ async function d1PublicApi(url, env) {
   const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM catalog_streams WHERE " + clause).bind(...binds).first();
   const rows = await env.DB.prepare("SELECT stream_id,name,category_id,stream_icon,epg_channel_id,added,container_extension FROM catalog_streams WHERE " + clause + " ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?")
     .bind(...binds, limit, (page - 1) * limit).all();
-  return json({ ok: true, kind, page, limit, total: count?.total || 0, pages: Math.ceil((count?.total || 0) / limit),
+  const payload = { ok: true, kind, page, limit, total: count?.total || 0, pages: Math.ceil((count?.total || 0) / limit),
     items: (rows.results || []).map(row => ({ stream_id: row.stream_id, name: row.name, category_id: row.category_id,
-      stream_icon: row.stream_icon, epg_channel_id: row.epg_channel_id, added: row.added, container_extension: row.container_extension })) },
-    200, { "cache-control": "public, max-age=60, s-maxage=180, stale-while-revalidate=600" });
+      stream_icon: row.stream_icon, epg_channel_id: row.epg_channel_id, added: row.added, container_extension: row.container_extension })) };
+  await env.CACHE.put(cacheKey, JSON.stringify(payload), { expirationTtl: 180 });
+  return json(payload, 200, { "cache-control": "public, max-age=60, s-maxage=180", "x-jokstream-cache": "MISS" });
 }
 async function proxyStream(request, env, url) {
   const c = credentials(env);
