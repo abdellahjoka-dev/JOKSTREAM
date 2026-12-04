@@ -1,5 +1,5 @@
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
-const KINDS = new Set(["live", "movie", "series"]);
+const KINDS = new Set(["live"]);
 const SYNC_BATCH_CATEGORIES = 1;
 const INSERT_BATCH_SIZE = 200;
 
@@ -232,7 +232,29 @@ async function health(env) {
   return { ok: true, service: "JOKSTREAM Cloudflare Engine", upstream_configured: Boolean(env.TULIPROX_BASE_URL && env.TULIPROX_USERNAME && env.TULIPROX_PASSWORD),
     storage: { d1: d1?.ok === 1, kv: Boolean(env.CACHE), r2: Boolean(env.ARCHIVE) }, catalogues: ready };
 }
+async function runScheduledLiveSync(env) {
+  const state = await getState(env, "sync:live");
+  const ready = await getState(env, "catalog_ready:live");
+  if ((!state || state.done) && ready?.ready) {
+    const completedAt = Date.parse(ready.completedAt || "");
+    if (Number.isFinite(completedAt) && Date.now() - completedAt < 24 * 60 * 60 * 1000) {
+      return { skipped: true, reason: "catalogue_fresh", itemCount: ready.itemCount || 0 };
+    }
+  }
+  return await refreshBatch(env, "live");
+}
+
 export default {
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil((async () => {
+      try {
+        const result = await runScheduledLiveSync(env);
+        console.log("scheduled_live_sync", JSON.stringify(result));
+      } catch (error) {
+        console.error("scheduled_live_sync_failed", String(error?.message || error));
+      }
+    })());
+  },
   async fetch(request, env) {
     const url = new URL(request.url), requestId = crypto.randomUUID();
     if (url.pathname === "/health" || url.pathname === "/api/v1/health") {
