@@ -119,14 +119,14 @@ async function finishSync(env, state) {
   });
   await env.DB.prepare("UPDATE catalog_sync_runs SET finished_at=?,status='complete',details=? WHERE id=?")
     .bind(new Date().toISOString(), JSON.stringify({ kind: state.kind, categoryCount: state.categories.length, completedCategories: state.completedCategories, itemCount: state.itemCount }), state.runId).run();
+  state.done = true;
+  await putState(env, "sync:" + state.kind, state);
   await env.CACHE.put("catalog:ready:" + state.kind, "1", { expirationTtl: 86400 });
   await env.CACHE.put("catalog:categories:" + state.kind, JSON.stringify(state.categories), { expirationTtl: 86400 });
 }
 async function refreshBatch(env, kind) {
   let state = await getState(env, "sync:" + kind);
-  if (!state || state.cursor >= state.categories.length) {
-    const ready = await getState(env, "catalog_ready:" + kind);
-    if (state && state.cursor >= state.categories.length) return { done: true, kind, itemCount: state.itemCount, categoryCount: state.categories.length };
+  if (!state || state.done) {
     const started = await startSync(env, kind);
     state = await getState(env, "sync:" + kind);
     if (!state) throw new Error("SYNC_STATE_NOT_SAVED");
@@ -166,7 +166,7 @@ async function d1PublicApi(url, env) {
   const query = (url.searchParams.get("q") || "").trim().slice(0, 100);
   const where = ["media_type=?"], binds = [kind];
   if (category) { where.push("category_id=?"); binds.push(category); }
-  if (query) { where.push("name LIKE ? ESCAPE '\\'"); binds.push("%" + query.replace(/[\\%_]/g, "\\$&") + "%"); }
+  if (query) { where.push("name LIKE ?"); binds.push("%" + query + "%"); }
   const clause = where.join(" AND ");
   const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM catalog_streams WHERE " + clause).bind(...binds).first();
   const rows = await env.DB.prepare("SELECT stream_id,name,category_id,stream_icon,epg_channel_id,added,container_extension FROM catalog_streams WHERE " + clause + " ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?")
