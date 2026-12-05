@@ -358,3 +358,29 @@ A feature is not complete because code exists or a deployment is live. It is com
 - user approves production activation.
 
 **Final architectural principle:** stability first, efficiency second, scale third, intelligence fourth. Optional systems must never become mandatory dependencies for ordinary playback.
+
+
+## 17. Phase 0 finding — D1 read-budget exhaustion (2026-12-05)
+
+A live Player Lab log showed repeated `EDGE_CATALOG_FAILED: Cloudflare Engine HTTP 503` responses with the Worker error `catalogue_query_failed`.
+
+A direct read-only D1 API check established:
+- `SELECT 1 AS ok` succeeded and reported zero rows read.
+- A table-list read against `sqlite_master` failed with D1 error 7500: the account had exceeded the D1 Free daily row-read limit.
+
+This confirms a D1 daily row-read budget exhaustion at the time of the check. It does not indicate that Tuliprox is offline or that the catalogue data has been deleted.
+
+### Required corrections before expanding the catalogue workload
+
+1. Remove request-time full-catalogue `COUNT(*)` scans from the public items path.
+2. Maintain precomputed counts by generation, media kind and category during catalogue sync; read these small summary rows instead of rescanning all streams for each page.
+3. Prefer cursor/keyset pagination for large catalogues. Keep bounded offset pagination only where compatibility requires it.
+4. Add and verify indexes for the actual filters and sort order used by public endpoints.
+5. Cache category lists, page results and count summaries with generation-versioned keys; use a clear invalidation strategy after publication.
+6. Add a read-budget safety margin and a low-cost storage health check. Do not run broad diagnostic scans when the account is near its daily limit.
+7. Log the internal D1 error class and request ID while returning a safe public error. Do not collapse all D1 failures into an indistinguishable error in internal logs.
+8. Add a load test that simulates catalogue browsing and records D1 rows_read per request and per session.
+
+### Phase 0 gate update
+
+Do not start P2P or increase catalogue polling until the public catalogue endpoints have been redesigned and tested against the D1 Free read budget. Keep the last good catalogue and Worker-to-Tuliprox stream route independent from catalogue query failures.
