@@ -32,8 +32,8 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
       const absoluteSrc = new URL(String(src), window.location.href).toString();
       const source = absoluteSrc.toLowerCase();
       const ext = String(format || '').toLowerCase();
-      const isHls = ext === 'm3u8' || /\\.m3u8(?:$|[?#])/.test(source);
-      const isTransportStream = ext === 'ts' || /\\.ts(?:$|[?#])/.test(source) || /_ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
+      const isHls = ext === 'm3u8' || /\.m3u8(?:$|[?#])/.test(source);
+      const isTransportStream = ext === 'ts' || /\.ts(?:$|[?#])/.test(source) || /_ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
 
       if (isHls && Hls.isSupported()) {
         report('Loading HLS stream…');
