@@ -7,6 +7,9 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
   const engineRef = useRef(null);
   const [status, setStatus] = useState('Preparing video…');
   const [subtitleChoice, setSubtitleChoice] = useState('off');
+  const [diagnostic, setDiagnostic] = useState(null);
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+  const [copyState, setCopyState] = useState('');
   const tracks = Array.isArray(subtitles)
     ? subtitles.filter(track => track && (track.src || track.url))
     : [];
@@ -99,6 +102,122 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
     };
   }, [src, format]);
 
+
+  const runDiagnostics = async () => {
+    if (!src || diagnosticBusy) return;
+    setDiagnosticBusy(true);
+    setCopyState('');
+    const startedAt = new Date().toISOString();
+    const absolute = new URL(String(src), window.location.href);
+    const video = videoRef.current;
+    const result = {
+      test: 'VISTORA VOD player diagnostics',
+      startedAt,
+      sourcePath: absolute.pathname,
+      declaredFormat: String(format || '').toLowerCase() || 'not supplied',
+      browser: {
+        userAgent: navigator.userAgent,
+        mediaSource: typeof window.MediaSource !== 'undefined',
+        webCodecsVideoDecoder: typeof window.VideoDecoder !== 'undefined',
+        webCodecsAudioDecoder: typeof window.AudioDecoder !== 'undefined',
+        audioWorklet: typeof window.AudioWorkletNode !== 'undefined',
+        canPlayMp4H264Aac: video ? video.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"') : 'unknown',
+        canPlayWebmVp9Opus: video ? video.canPlayType('video/webm; codecs="vp9, opus"') : 'unknown',
+        mediaSourceMp4H264Aac: !!window.MediaSource?.isTypeSupported?.('video/mp4; codecs="avc1.42E01E, mp4a.40.2"')
+      },
+      subtitles: tracks.map(track => ({
+        label: track.label || track.language || 'unnamed',
+        language: track.language || track.srclang || 'unknown',
+        hasSource: !!(track.src || track.url)
+      })),
+      playerAtTest: {
+        paused: video?.paused ?? null,
+        readyState: video?.readyState ?? null,
+        networkState: video?.networkState ?? null,
+        mediaErrorCode: video?.error?.code ?? null,
+        mediaErrorMessage: video?.error?.message || null
+      },
+      requests: {}
+    };
+    try {
+      const head = await fetch(absolute.href, {
+        method: 'HEAD',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(12000)
+      });
+      result.requests.head = {
+        status: head.status,
+        ok: head.ok,
+        contentType: head.headers.get('content-type'),
+        contentLength: head.headers.get('content-length'),
+        acceptRanges: head.headers.get('accept-ranges'),
+        contentRange: head.headers.get('content-range')
+      };
+    } catch (error) {
+      result.requests.head = { error: error?.name + ': ' + (error?.message || String(error)) };
+    }
+    try {
+      const response = await fetch(absolute.href, {
+        method: 'GET',
+        headers: { Range: 'bytes=0-63' },
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(15000)
+      });
+      const reader = response.body?.getReader();
+      let bytes = new Uint8Array();
+      if (reader) {
+        const first = await reader.read();
+        if (first.value) bytes = first.value.slice(0, 256);
+        await reader.cancel().catch(() => {});
+      }
+      const ascii = Array.from(bytes.slice(0, 16)).map(value => value >= 32 && value <= 126 ? String.fromCharCode(value) : '.').join('');
+      let signature = 'unknown / not enough bytes';
+      if (bytes.length >= 12 && String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'AVI ') signature = 'AVI (RIFF)';
+      else if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) signature = 'Matroska / WebM (EBML)';
+      else if (bytes.length >= 8 && String.fromCharCode(...bytes.slice(4, 8)) === 'ftyp') signature = 'ISO Base Media (MP4/MOV family)';
+      else if (bytes.length >= 189 && bytes[0] === 0x47 && bytes[188] === 0x47) signature = 'MPEG Transport Stream';
+      result.requests.range = {
+        status: response.status,
+        ok: response.ok,
+        isPartialContent: response.status === 206,
+        contentType: response.headers.get('content-type'),
+        contentLength: response.headers.get('content-length'),
+        acceptRanges: response.headers.get('accept-ranges'),
+        contentRange: response.headers.get('content-range'),
+        bytesRead: bytes.length,
+        signature,
+        firstBytesAscii: ascii
+      };
+    } catch (error) {
+      result.requests.range = { error: error?.name + ': ' + (error?.message || String(error)) };
+    }
+    const headStatus = result.requests.head?.status;
+    const rangeStatus = result.requests.range?.status;
+    result.assessment = [];
+    if (headStatus && headStatus >= 400) result.assessment.push('The media URL or gateway returned an HTTP error before playback.');
+    if (rangeStatus && rangeStatus >= 400) result.assessment.push('The byte-range request failed at the gateway/provider layer; this is not a codec diagnosis.');
+    if (rangeStatus === 200) result.assessment.push('The server ignored the Range request and returned HTTP 200; large-file seeking may be inefficient.');
+    if (rangeStatus === 206) result.assessment.push('HTTP byte-range access works for this source.');
+    if (result.requests.range?.signature?.startsWith('AVI') || result.requests.range?.signature?.startsWith('Matroska')) result.assessment.push('The source container is AVI/MKV-family. This browser player currently has no demux/decode fallback, so native playback depends on the codecs and browser support.');
+    if (result.subtitles.length === 0) result.assessment.push('The application did not pass any subtitle tracks to the player for this title.');
+    result.note = 'Container signature does not reveal the internal video/audio codecs. A successful HTTP test does not guarantee that the browser can decode the file.';
+    result.durationMs = Date.now() - new Date(startedAt).getTime();
+    setDiagnostic(result);
+    setDiagnosticBusy(false);
+  };
+
+  const copyDiagnostics = async () => {
+    if (!diagnostic) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(diagnostic, null, 2));
+      setCopyState('Report copied');
+    } catch {
+      setCopyState('Copy unavailable in this browser');
+    }
+  };
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video?.textTracks) return;
@@ -133,6 +252,24 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
         <p className="vod-subtitle-empty">No subtitle tracks were supplied for this title.</p>
       )}
       <p className="vod-player-status" role="status">{status}</p>
+      <section className="vod-diagnostic-panel" style={{ marginTop: 12, padding: 12, border: '1px solid #66501c', borderRadius: 10, background: '#11100c', color: '#e8dfc7' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+          <strong style={{ fontSize: 13 }}>Player test</strong>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="outline-button" disabled={diagnosticBusy} onClick={runDiagnostics}>
+              {diagnosticBusy ? 'Testing…' : 'Run test'}
+            </button>
+            {diagnostic && <button type="button" className="outline-button" onClick={copyDiagnostics}>Copy report</button>}
+          </div>
+        </div>
+        {diagnostic && (
+          <div style={{ marginTop: 10 }}>
+            {diagnostic.assessment.map((line, index) => <p key={index} style={{ margin: '5px 0', fontSize: 12 }}>{line}</p>)}
+            <pre style={{ marginTop: 8, maxHeight: 260, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 10, lineHeight: 1.45, color: '#d8d0bc' }}>{JSON.stringify(diagnostic, null, 2)}</pre>
+            {copyState && <p style={{ fontSize: 11, margin: '6px 0 0' }}>{copyState}</p>}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
