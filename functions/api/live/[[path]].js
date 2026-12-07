@@ -33,7 +33,9 @@ export async function onRequest({ request, env, params }) {
   }
 
   const incoming = new URL(request.url);
-  const target = new URL("/" + upstreamPath, gateway);
+  // Catalog endpoints are under /api; the media relay is rooted at /stream.
+  const gatewayPath = UPSTREAM_PATHS.has(rawPath) ? "/api/" + upstreamPath : "/" + upstreamPath;
+  const target = new URL(gatewayPath, gateway);
   if (UPSTREAM_PATHS.has(rawPath)) {
     const page = Math.max(1, Math.min(10000, Number(incoming.searchParams.get("page") || 1)));
     const limit = Math.max(1, Math.min(250, Number(incoming.searchParams.get("limit") || 100)));
