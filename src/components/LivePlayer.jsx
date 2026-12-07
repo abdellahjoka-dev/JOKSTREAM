@@ -14,6 +14,42 @@ export default function LivePlayer({ channel, onStatus }) {
   const mpegtsRef = useRef(null);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState('Preparing live stream…');
+  const [diagnostics, setDiagnostics] = useState([]);
+  const [copyState, setCopyState] = useState('Copy test report');
+
+  const addDiagnostic = entry => {
+    const item = { time: new Date().toISOString(), ...entry };
+    setDiagnostics(items => [...items, item].slice(-60));
+  };
+
+  const copyDiagnosticReport = async () => {
+    const report = {
+      app: 'VISTORA live playback diagnostic',
+      capturedAt: new Date().toISOString(),
+      pageOrigin: window.location.origin,
+      channel: { id: channel?.id ?? null, name: channel?.name ?? channel?.title ?? null },
+      playerStatus: status,
+      userAgent: navigator.userAgent,
+      events: diagnostics
+    };
+    const value = JSON.stringify(report, null, 2);
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyState('Copied ✓');
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = value;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      const copied = document.execCommand('copy');
+      area.remove();
+      setCopyState(copied ? 'Copied ✓' : 'Copy failed — select report');
+    }
+    window.setTimeout(() => setCopyState('Copy test report'), 2500);
+  };
 
   useEffect(() => {
     const video = videoRef.current;
@@ -23,9 +59,15 @@ export default function LivePlayer({ channel, onStatus }) {
     let mode = 'starting';
     let fallbackStarted = false;
 
+    const record = (stage, details = {}) => {
+      if (disposed) return;
+      addDiagnostic({ stage, ...details });
+    };
+
     const report = message => {
       if (disposed) return;
       setStatus(message);
+      record('player-status', { message });
       onStatus?.(message);
     };
 
@@ -81,6 +123,21 @@ export default function LivePlayer({ channel, onStatus }) {
       ).toString();
 
       report('HLS is unavailable; trying the direct live relay…');
+      record('mpegts-fallback-start', { reason: reason || 'No reason supplied', streamPath: '/api/live/stream/' + encodeURIComponent(channel.id) + '.ts' });
+      // A lightweight HEAD probe checks the same Pages -> child -> master route without downloading video.
+      const probeController = new AbortController();
+      const probeTimer = window.setTimeout(() => probeController.abort(), 8000);
+      fetch(streamUrl, { method: 'HEAD', cache: 'no-store', credentials: 'same-origin', signal: probeController.signal })
+        .then(response => record('mpegts-route-head-probe', {
+          httpStatus: response.status,
+          ok: response.ok,
+          contentType: response.headers.get('content-type'),
+          contentLength: response.headers.get('content-length'),
+          transport: response.headers.get('x-proxy-transport'),
+          cfRay: response.headers.get('cf-ray')
+        }))
+        .catch(error => record('mpegts-route-head-probe-failed', { error: error?.name || 'Error', message: error?.message || String(error) }))
+        .finally(() => window.clearTimeout(probeTimer));
       const engine = mpegts.createPlayer(
         { type: 'mpegts', isLive: true, url: streamUrl },
         {
@@ -101,6 +158,7 @@ export default function LivePlayer({ channel, onStatus }) {
       engine.on(mpegts.Events.ERROR, (type, detail, info) => {
         if (disposed || mpegtsRef.current !== engine) return;
         const parts = [type, detail, info?.code, info?.msg].filter(Boolean).map(String);
+        record('mpegts-error', { type: String(type), detail: String(detail), code: info?.code ?? null, message: info?.msg ?? null });
         report('MPEG-TS fallback error: ' + (parts.join(' / ') || 'unknown error') + '.');
       });
       engine.on(mpegts.Events.LOADING_COMPLETE, () => {
@@ -152,17 +210,26 @@ export default function LivePlayer({ channel, onStatus }) {
     const start = async () => {
       report('Requesting secure HLS stream ticket…');
       try {
-        const response = await fetch(
-          '/api/live/hls-ticket/' + encodeURIComponent(channel.id),
-          { method: 'GET', headers: { accept: 'application/json' }, cache: 'no-store' }
-        );
+        const ticketPath = '/api/live/hls-ticket/' + encodeURIComponent(channel.id);
+        const response = await fetch(ticketPath, {
+          method: 'GET', headers: { accept: 'application/json' }, cache: 'no-store'
+        });
+        record('hls-ticket-response', {
+          path: ticketPath,
+          httpStatus: response.status,
+          ok: response.ok,
+          contentType: response.headers.get('content-type'),
+          cfRay: response.headers.get('cf-ray')
+        });
         if (!response.ok) {
           const detail = await response.text().catch(() => '');
+          record('hls-ticket-error-body', { body: detail.slice(0, 300) });
           throw new Error('HLS ticket HTTP ' + response.status +
             (detail ? ': ' + detail.slice(0, 140) : ''));
         }
 
         const ticket = await response.json();
+        record('hls-ticket-json', { hasUrl: Boolean(ticket?.url), ticketError: ticket?.error || null });
         if (disposed) return;
         if (!ticket?.url || !ticket.url.startsWith('/api/live/hls/')) {
           throw new Error('The HLS gateway returned an invalid playback URL.');
@@ -206,6 +273,7 @@ export default function LivePlayer({ channel, onStatus }) {
         });
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (disposed || hlsRef.current !== hls || !data?.fatal) return;
+          record('hls-fatal-error', { type: data.type || null, details: data.details || null, responseCode: data.response?.code || null, responseText: data.response?.text ? String(data.response.text).slice(0, 240) : null });
           startMpegtsFallback('HLS failed (' + (data.details || data.type || 'unknown error') + ').');
         });
         hls.attachMedia(video);
@@ -238,6 +306,24 @@ export default function LivePlayer({ channel, onStatus }) {
           <span aria-hidden="true">↻</span> Retry channel
         </button>
       </div>
+      <section className="jok-live-diagnostics" aria-label="Temporary playback diagnostics">
+        <div className="jok-live-diagnostics-heading">
+          <strong>LIVE CONNECTION TEST</strong>
+          <span>{diagnostics.length} events</span>
+          <button type="button" onClick={copyDiagnosticReport}>{copyState}</button>
+        </div>
+        <p>Run one channel test, then copy this report and send it here. No provider passwords or access tokens are included.</p>
+        <div className="jok-live-diagnostics-log" aria-live="polite">
+          {diagnostics.slice(-8).map((item, index) => (
+            <div className="jok-live-diagnostics-entry" key={item.time + '-' + index}>
+              <time>{new Date(item.time).toLocaleTimeString()}</time>
+              <b>{item.stage}</b>
+              <span>{item.message || item.httpStatus || item.error || item.details || ''}</span>
+            </div>
+          ))}
+          {!diagnostics.length && <span>Waiting for a playback attempt…</span>}
+        </div>
+      </section>
     </div>
   );
 }
