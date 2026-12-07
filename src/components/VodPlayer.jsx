@@ -27,7 +27,7 @@ export default function VodPlayer({ src, subtitles = [] }) {
       if (disposed) return;
       const source = String(src).toLowerCase();
       const isHls = /\\.m3u8(?:$|[?#])/.test(source);
-      const isTransportStream = /\\.ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
+      const isTransportStream = /\\.ts(?:$|[?#])/.test(source) || /_ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
 
       if (isHls && Hls.isSupported()) {
         report('Loading HLS stream…');
@@ -66,7 +66,7 @@ export default function VodPlayer({ src, subtitles = [] }) {
 
     const onPlaying = () => report('Playing');
     const onWaiting = () => report('Buffering…');
-    const onError = () => report('Browser could not decode this video format.');
+    const onError = () => report(/_mkv(?:$|[?#])|\\.mkv(?:$|[?#])/.test(String(src).toLowerCase()) ? 'Provider supplied MKV; this browser may not decode MKV. Try an MP4 source.' : 'Browser could not decode this provider video format.');
     video.addEventListener('playing', onPlaying);
     video.addEventListener('waiting', onWaiting);
     video.addEventListener('error', onError);
