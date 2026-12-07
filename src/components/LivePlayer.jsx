@@ -19,7 +19,7 @@ export default function LivePlayer({ channel, onStatus }) {
     const video = videoRef.current;
     if (!video || !channel?.id) return undefined;
     let disposed = false;
-    const url = AUDIO_RELAY + '/stream/' + encodeURIComponent(channel.id) + '.ts';
+    const url = new URL(AUDIO_RELAY + '/stream/' + encodeURIComponent(channel.id) + '.ts', window.location.href).toString();
 
     const report = message => {
       if (disposed) return;
