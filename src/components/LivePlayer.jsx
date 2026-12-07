@@ -19,7 +19,7 @@ export default function LivePlayer({ channel, onStatus }) {
     const video = videoRef.current;
     if (!video || !channel?.id) return undefined;
     let disposed = false;
-    const url = new URL(AUDIO_RELAY + '/stream/' + encodeURIComponent(channel.id) + '.ts', window.location.href).toString();
+    const url = window.location.origin + AUDIO_RELAY + '/stream/' + encodeURIComponent(channel.id) + '.ts';
 
     const report = message => {
       if (disposed) return;
@@ -67,7 +67,8 @@ export default function LivePlayer({ channel, onStatus }) {
       const engine = mpegts.createPlayer(
         { type: 'mpegts', isLive: true, url },
         {
-          enableWorker: true,
+          // Keep fetch on the page context: the worker loader was parsing the relative relay path on some browsers.
+          enableWorker: false,
           enableStashBuffer: true,
           // mpegts.js default is 384 KB; use a modestly larger cushion for mobile jitter.
           stashInitialSize: 512 * 1024,
