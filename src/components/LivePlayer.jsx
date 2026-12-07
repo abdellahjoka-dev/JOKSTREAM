@@ -1,22 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
+import mpegts from 'mpegts.js';
 import './LivePlayer.css';
 
 /**
  * Live-TV player.
- * Uses the server-side FFmpeg HLS gateway for browser and iPhone compatibility.
- * The browser never connects directly to the provider or internal gateway.
+ * Prefer the FFmpeg HLS gateway when configured, then fall back to the
+ * existing live MPEG-TS relay so a missing HLS runtime does not blank Live.
  */
 export default function LivePlayer({ channel, onStatus }) {
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
+  const mpegtsRef = useRef(null);
   const [attempt, setAttempt] = useState(0);
-  const [status, setStatus] = useState('Preparing HLS live stream…');
+  const [status, setStatus] = useState('Preparing live stream…');
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !channel?.id) return undefined;
+
     let disposed = false;
+    let mode = 'starting';
+    let fallbackStarted = false;
 
     const report = message => {
       if (disposed) return;
@@ -24,7 +29,7 @@ export default function LivePlayer({ channel, onStatus }) {
       onStatus?.(message);
     };
 
-    const cleanup = () => {
+    const cleanupHls = () => {
       const hls = hlsRef.current;
       hlsRef.current = null;
       if (hls) {
@@ -32,15 +37,104 @@ export default function LivePlayer({ channel, onStatus }) {
         try { hls.detachMedia(); } catch {}
         try { hls.destroy(); } catch {}
       }
+    };
+
+    const cleanupMpegts = () => {
+      const engine = mpegtsRef.current;
+      mpegtsRef.current = null;
+      if (engine) {
+        try { engine.pause(); } catch {}
+        try { engine.unload(); } catch {}
+        try { engine.detachMediaElement(); } catch {}
+        try { engine.destroy(); } catch {}
+      }
+    };
+
+    const resetVideo = () => {
       video.pause();
       video.removeAttribute('src');
       video.load();
+    };
+
+    const cleanup = () => {
+      cleanupHls();
+      cleanupMpegts();
+      resetVideo();
+    };
+
+    const startMpegtsFallback = reason => {
+      if (disposed || fallbackStarted) return;
+      fallbackStarted = true;
+      mode = 'mpegts';
+      cleanupHls();
+      resetVideo();
+
+      if (!mpegts.isSupported()) {
+        report((reason ? reason + ' ' : '') +
+          'The fallback MPEG-TS player is not supported by this browser.');
+        return;
+      }
+
+      const streamUrl = new URL(
+        '/api/live/stream/' + encodeURIComponent(channel.id) + '.ts',
+        window.location.origin
+      ).toString();
+
+      report('HLS is unavailable; trying the direct live relay…');
+      const engine = mpegts.createPlayer(
+        { type: 'mpegts', isLive: true, url: streamUrl },
+        {
+          enableWorker: false,
+          enableStashBuffer: true,
+          stashInitialSize: 512 * 1024,
+          lazyLoad: false,
+          liveBufferLatencyChasing: true,
+          liveBufferLatencyMaxLatency: 25,
+          liveBufferLatencyMinRemain: 5,
+          autoCleanupSourceBuffer: true,
+          autoCleanupMaxBackwardDuration: 60,
+          autoCleanupMinBackwardDuration: 30
+        }
+      );
+      mpegtsRef.current = engine;
+
+      engine.on(mpegts.Events.ERROR, (type, detail, info) => {
+        if (disposed || mpegtsRef.current !== engine) return;
+        const parts = [type, detail, info?.code, info?.msg].filter(Boolean).map(String);
+        report('MPEG-TS fallback error: ' + (parts.join(' / ') || 'unknown error') + '.');
+      });
+      engine.on(mpegts.Events.LOADING_COMPLETE, () => {
+        if (!disposed) report('The live stream ended or the relay closed the connection.');
+      });
+      engine.on(mpegts.Events.MEDIA_INFO, info => {
+        if (disposed) return;
+        const tracks = [info?.videoCodec, info?.audioCodec].filter(Boolean).join(' + ');
+        report(tracks
+          ? 'Live data received (' + tracks + '); waiting for playback…'
+          : 'Live data received; waiting for playback…');
+      });
+
+      try {
+        engine.attachMediaElement(video);
+        engine.load();
+        engine.play().catch(error => {
+          if (!disposed) report('Tap Play to start live video and sound: ' +
+            (error?.message || 'use the video controls.'));
+        });
+      } catch (error) {
+        report('Could not initialize the MPEG-TS fallback: ' +
+          (error?.message || 'unknown error') + '.');
+      }
     };
 
     const onPlaying = () => report('Playing live');
     const onWaiting = () => report('Buffering live stream…');
     const onStalled = () => report('Live stream is waiting for data…');
     const onVideoError = () => {
+      if (mode === 'hls') {
+        startMpegtsFallback('HLS playback failed.');
+        return;
+      }
       const error = video.error;
       report('Browser video error' + (error ? ' (code ' + error.code + ')' : '') + '.');
     };
@@ -64,27 +158,30 @@ export default function LivePlayer({ channel, onStatus }) {
         );
         if (!response.ok) {
           const detail = await response.text().catch(() => '');
-          throw new Error('HLS ticket HTTP ' + response.status + (detail ? ': ' + detail.slice(0, 180) : ''));
+          throw new Error('HLS ticket HTTP ' + response.status +
+            (detail ? ': ' + detail.slice(0, 140) : ''));
         }
+
         const ticket = await response.json();
         if (disposed) return;
         if (!ticket?.url || !ticket.url.startsWith('/api/live/hls/')) {
           throw new Error('The HLS gateway returned an invalid playback URL.');
         }
 
-        report('Connecting to HLS stream…');
         const nativeHls = video.canPlayType('application/vnd.apple.mpegurl');
         if (nativeHls) {
-          video.src = ticket.url;
+          mode = 'hls';
+          video.src = new URL(ticket.url, window.location.origin).toString();
           video.load();
           report('HLS ready — press Play to start live TV.');
           return;
         }
 
         if (!Hls.isSupported()) {
-          throw new Error('This browser does not support native HLS or Media Source Extensions.');
+          throw new Error('This browser does not support HLS playback.');
         }
 
+        mode = 'hls';
         const hls = new Hls({
           enableWorker: true,
           lowLatencyMode: false,
@@ -100,28 +197,23 @@ export default function LivePlayer({ channel, onStatus }) {
         });
         hlsRef.current = hls;
         hls.on(Hls.Events.MEDIA_ATTACHED, () => {
-          if (!disposed) hls.loadSource(ticket.url);
+          if (!disposed && hlsRef.current === hls) hls.loadSource(
+            new URL(ticket.url, window.location.origin).toString()
+          );
         });
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           if (!disposed) report('HLS ready — press Play to start live TV.');
         });
         hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (disposed || !data?.fatal) return;
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            report('HLS network interrupted — retrying…');
-            try { hls.startLoad(); } catch {}
-          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            report('Recovering HLS media playback…');
-            try { hls.recoverMediaError(); } catch {}
-          } else {
-            report('HLS playback failed: ' + (data.details || data.type || 'unknown error') + '.');
-            try { hls.destroy(); } catch {}
-            if (hlsRef.current === hls) hlsRef.current = null;
-          }
+          if (disposed || hlsRef.current !== hls || !data?.fatal) return;
+          startMpegtsFallback('HLS failed (' + (data.details || data.type || 'unknown error') + ').');
         });
         hls.attachMedia(video);
       } catch (error) {
-        report('Live playback setup failed: ' + (error?.message || 'unknown error') + '.');
+        if (!disposed) {
+          startMpegtsFallback('HLS setup failed: ' +
+            (error?.message || 'unknown error') + '.');
+        }
       }
     };
 
