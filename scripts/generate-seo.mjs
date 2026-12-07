@@ -9,7 +9,8 @@ function safeImage(value) {
   try {
     const url = new URL(value);
     const source = url.hostname === '172.110.220.61' ? 'a' : url.hostname === '23.227.147.172' ? 'b' : '';
-    const match = url.pathname.match(/^\\/images\\/([A-Za-z0-9._-]{1,120})$/);
+    const imageFile = url.pathname.startsWith("/images/") ? url.pathname.slice(8) : "";
+            const match = /^[A-Za-z0-9._-]{1,120}$/.test(imageFile) ? [null, imageFile] : null;
     if (source && match) return SITE + '/api/vod/image/' + source + '/' + match[1];
   } catch {}
   return value;
