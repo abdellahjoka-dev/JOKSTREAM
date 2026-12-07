@@ -71,7 +71,7 @@ function touch(session) {
   session.cleanupTimer.unref?.();
 }
 async function startSession(id) {
-  if (!LIVE_GATEWAY_URL || !LIVE_CHILD_TOKEN) throw Object.assign(new Error("Live child gateway is not configured"), { status: 503 });
+  if (!LIVE_GATEWAY_URL) throw Object.assign(new Error("Live site gateway is not configured"), { status: 503 });
   if (!fs.existsSync(FFMPEG)) throw Object.assign(new Error("FFmpeg binary is unavailable"), { status: 503 });
   const key = id;
   const existing = sessions.get(key);
@@ -81,11 +81,11 @@ async function startSession(id) {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "vistora-hls-"));
   const playlistPath = path.join(dir, "index.m3u8");
   const controller = new AbortController();
-  const sourceUrl = new URL("/stream/" + encodeURIComponent(id), LIVE_GATEWAY_URL);
+  const sourceUrl = new URL("/api/live/stream/" + encodeURIComponent(id) + ".ts", LIVE_GATEWAY_URL);
   let upstream;
   try {
     upstream = await fetch(sourceUrl, {
-      headers: { authorization: "Bearer " + LIVE_CHILD_TOKEN, accept: "*/*" },
+      headers: { ...(LIVE_CHILD_TOKEN ? { authorization: "Bearer " + LIVE_CHILD_TOKEN } : {}), accept: "*/*" },
       redirect: "follow",
       signal: controller.signal
     });
