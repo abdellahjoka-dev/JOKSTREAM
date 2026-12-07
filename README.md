@@ -20,3 +20,5 @@ The Vite production output is `dist/`.
 - Public visitors use same-origin Pages Functions endpoints only.
 - Upstream gateway credentials are stored as Pages secrets.
 - Do not commit provider credentials, private playlists, API secrets, or personal subscription URLs.
+
+Provider-owned VOD catalogue and playback are routed through the VISTORA Pages Function; live TV remains behind its authenticated gateway.
