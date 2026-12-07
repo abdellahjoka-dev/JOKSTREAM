@@ -37,7 +37,11 @@ export async function onRequest({ request, params }) {
     imageHeaders.set("x-content-type-options", "nosniff");
     return new Response(request.method === "HEAD" ? null : image.body, {status:image.status, headers:imageHeaders});
   }
-  const target = new URL("/" + path, ORIGIN);
+  // VOD 0.4.15 exposes API routes under /api; media remains at /media.
+  const upstreamPath = path === "media" || path.startsWith("media/")
+    ? "/" + path
+    : "/api/" + path;
+  const target = new URL(upstreamPath, ORIGIN);
   if (path === "catalog") {
     const type = incoming.searchParams.get("type");
     if (!["movie", "series"].includes(type)) return fail("Invalid catalogue type", 400);
