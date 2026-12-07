@@ -183,7 +183,7 @@ async function handleHls(req, res, id, fileName, url) {
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       });
-      return res.end(rewritten);
+      return return res.end(req.method === "HEAD" ? undefined : rewritten);
     }
     if (!/^seg-[0-9]{6}\.ts$/.test(fileName)) return json(res, 404, { error: "segment_not_found" });
     if (!session || session.cleaned) return json(res, 404, { error: "hls_session_expired" });
@@ -212,17 +212,10 @@ async function handleHls(req, res, id, fileName, url) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", "http://localhost");
   if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method_not_allowed" });
-  if (!authorized(req)) return json(res, 401, { error: "unauthorized" });
-
-  if (url.pathname === "/api/health") {
-    return json(res, 200, {
-      ok: true, service: "VISTORA HLS Gateway",
-      liveGatewayConfigured: Boolean(LIVE_GATEWAY_URL && LIVE_CHILD_TOKEN),
-      ffmpegAvailable: fs.existsSync(FFMPEG),
-      audioCodec: AUDIO_CODEC, videoCodec: VIDEO_CODEC,
-      activeSessions: sessions.size, maxSessions: MAX_SESSIONS
-    });
+  if (url.pathname === "/health" || url.pathname === "/api/health") {
+    return json(res, 200, { ok: true, service: "VISTORA HLS Gateway", ffmpegAvailable: fs.existsSync(FFMPEG) });
   }
+  if (!authorized(req)) return json(res, 401, { error: "unauthorized" });
 
   const ticket = url.pathname.match(/^\/api\/stream-ticket\/([0-9]{1,12})$/);
   if (ticket) {
