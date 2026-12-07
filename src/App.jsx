@@ -7,13 +7,13 @@ import {
 import LivePlayer from './components/LivePlayer.jsx';
 import ChatRoom from './components/ChatRoom.jsx';
 
-const API = 'https://jokstream-api.abdonarjah.workers.dev';
+const API = '/api/live';
 const FLIX = 'https://jokflix.abdonarjah.workers.dev';
 const VIDSRC = 'https://vidsrc.sh';
 const IMAGE = 'https://image.tmdb.org/t/p/';
-const AD_URL = 'https://asiafilm.org/4/a1fe867df81b1ed0dba6d915dd30c1d2';
 
-const LIVE_DB_NAME = 'jokstream-live-cache-v3';
+
+const LIVE_DB_NAME = 'vistora-live-cache-v1';
 function openLiveDb(){
   return new Promise((resolve,reject)=>{
     if(!('indexedDB' in window)){reject(new Error('IndexedDB unavailable'));return;}
@@ -208,10 +208,8 @@ function App() {
       let lastError;
       for(let attempt=0;attempt<3;attempt++){
         try{
-          let data;
-          try{data=await json(API+'/api/catalog?kind=live&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});}
-          catch{data=await json(API+'/api?action=get_live_streams&page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});}
-          if(data.ok===false||!Array.isArray(data.items))throw new Error(data.error||'Invalid channel page '+page);
+          const data=await json(API+'/channels?page='+page+'&limit=100',{signal:AbortSignal.timeout(20000)});
+          if(!Array.isArray(data.items))throw new Error(data.error||'Invalid channel page '+page);
           await writeLiveRecord({id:'page:'+page,page,items:data.items,total:Number(data.total||0),savedAt:Date.now()});
           return data;
         }catch(e){lastError=e;if(attempt<2)await new Promise(resolve=>setTimeout(resolve,700*(attempt+1)));}
@@ -233,7 +231,7 @@ function App() {
       const totalPages=Math.max(1,Math.ceil(total/100));
       let categories=Array.isArray(meta.categories)?meta.categories:[];
       if(!categories.length){
-        try{const c=await json(API+'/api?action=get_live_categories&page=1&limit=500',{signal:AbortSignal.timeout(15000)});categories=c.items||[];meta={...meta,categories};await writeLiveRecord({id:'meta',...meta});}catch{}
+        try{const c=await json(API+'/categories',{signal:AbortSignal.timeout(15000)});categories=c.items||[];meta={...meta,categories};await writeLiveRecord({id:'meta',...meta});}catch{}
       }
       const categoryMap=new Map(categories.map(c=>[String(c.category_id??c.categoryId??''),c.category_name||c.name||'Other']));
       const mergeRows=records=>sortChannels(records.flatMap(record=>normalize(record.items||[],categoryMap)));
@@ -361,11 +359,11 @@ function App() {
     return()=>{cancelled=true;};
   },[selected]);
   useEffect(()=>{if(section==='Movies')loadBrowse('movie',1);if(section==='Series')loadBrowse('tv',1);if(section==='Live TV'&&!channels.length)loadChannels();},[section]);
-  const openAd=()=>{try{window.open(AD_URL,'_blank','noopener,noreferrer');}catch{}};
+  const openAd=()=>{};
   const openDetails=item=>{setSelected(item);const path=titlePath(item);if(window.location.pathname!==path)window.history.pushState({jokstreamTitle:true},'',path);};
   const closeDetails=()=>{setSelected(null);if(window.location.pathname!=='/')window.history.pushState({},'','/');};
   const openPlayer=(item,s=1,e=1)=>{openAd();closeDetails();setSeason(s);setEpisode(e);setPlayer({...item,season:s,episode:e});};
-  const playChannel=ch=>{openAd();setLivePlaybackMessage('Connecting to '+ch.name+'…');setActiveChannel(ch);setPlayer(null);};
+  const playChannel=ch=>{setLivePlaybackMessage('Connecting to '+ch.name+'…');setActiveChannel(ch);setPlayer(null);};
   const filteredChannels=useMemo(()=>channels.filter(c=>(group==='All'||c.categoryName===group)&&c.name.toLowerCase().includes(channelQuery.toLowerCase())),[channels,group,channelQuery]);
   const visibleChannels=useMemo(()=>filteredChannels.slice(0,visibleChannelLimit),[filteredChannels,visibleChannelLimit]);
   useEffect(()=>{setVisibleChannelLimit(120);},[group,channelQuery]);
@@ -396,7 +394,7 @@ function App() {
       <div className="top-actions"><label className="searchbox"><Search size={17}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search titles"/></label><button className="mobile-menu" onClick={()=>setMobileMenu(!mobileMenu)}><Menu/></button></div>
     </header>
     {mobileMenu&&<nav className="mobile-nav">{nav.map(([n,I])=><button key={n} onClick={()=>go(n)}><I size={18}/>{n}</button>)}</nav>}
-    {player&&<main className="watch-page"><button className="back-link" onClick={()=>setPlayer(null)}><ArrowLeft size={18}/> Back to browsing</button><div className="watch-heading"><div><span className="eyebrow">NOW PLAYING</span><h1>{titleOf(player)}</h1><p>{player.media_type==='tv'?'Season '+player.season+' · Episode '+player.episode:yearOf(player)}</p></div><button className="icon-button" onClick={startFullscreen} aria-label="Fullscreen"><Maximize2/></button></div><div className="vod-stage" ref={playerWrap}><iframe title="VISTORA video player" src={VIDSRC+'/embed/'+(player.media_type==='tv'?'tv/'+(player.imdb_id||player.id)+'/'+player.season+'/'+player.episode:'movie/'+(player.imdb_id||player.id))+'?autoplay=1&colour=e7bd58&ds_lang=ar,es,fr'+(player.media_type==='tv'?'&autonext=1':'')} allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/></div><ChatRoom roomKey={player.media_type==='tv'?'episode:'+String(player.tmdb_id||player.id)+':s'+player.season+':e'+player.episode:'movie:'+String(player.tmdb_id||player.id)} title={titleOf(player)+(player.media_type==='tv'?' · S'+player.season+' E'+player.episode:'')} roomKind={player.media_type==='tv'?'episode':'movie'}/>{player.media_type==='tv'&&<div className="episode-tools"><label>Season <select value={season} onChange={e=>{setSeason(Number(e.target.value));setPlayer({...player,season:Number(e.target.value),episode:1});}}>{Array.from({length:Math.max(1,Number(player.number_of_seasons||player.vidsrc_seasons?.length||5))},(_,i)=><option value={i+1}>Season {i+1}</option>)}</select></label><label>Episode <select value={episode} onChange={e=>{openAd();setEpisode(Number(e.target.value));setPlayer({...player,season,episode:Number(e.target.value)});}}>{Array.from({length:30},(_,i)=><option value={i+1}>Episode {i+1}</option>)}</select></label><p>Use the Vidsrc player controls for subtitles and playback options.</p></div>}</main>}
+    {player&&<main className="watch-page"><button className="back-link" onClick={()=>setPlayer(null)}><ArrowLeft size={18}/> Back to browsing</button><div className="watch-heading"><div><span className="eyebrow">NOW PLAYING</span><h1>{titleOf(player)}</h1><p>{player.media_type==='tv'?'Season '+player.season+' · Episode '+player.episode:yearOf(player)}</p></div><button className="icon-button" onClick={startFullscreen} aria-label="Fullscreen"><Maximize2/></button></div><div className="vod-stage" ref={playerWrap}><iframe title="VISTORA video player" src={VIDSRC+'/embed/'+(player.media_type==='tv'?'tv/'+(player.imdb_id||player.id)+'/'+player.season+'/'+player.episode:'movie/'+(player.imdb_id||player.id))+'?autoplay=1&colour=e7bd58&ds_lang=ar,es,fr'+(player.media_type==='tv'?'&autonext=1':'')} allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/></div><ChatRoom roomKey={player.media_type==='tv'?'episode:'+String(player.tmdb_id||player.id)+':s'+player.season+':e'+player.episode:'movie:'+String(player.tmdb_id||player.id)} title={titleOf(player)+(player.media_type==='tv'?' · S'+player.season+' E'+player.episode:'')} roomKind={player.media_type==='tv'?'episode':'movie'}/>{player.media_type==='tv'&&<div className="episode-tools"><label>Season <select value={season} onChange={e=>{setSeason(Number(e.target.value));setPlayer({...player,season:Number(e.target.value),episode:1});}}>{Array.from({length:Math.max(1,Number(player.number_of_seasons||player.vidsrc_seasons?.length||5))},(_,i)=><option value={i+1}>Season {i+1}</option>)}</select></label><label>Episode <select value={episode} onChange={e=>{setEpisode(Number(e.target.value));setPlayer({...player,season,episode:Number(e.target.value)});}}>{Array.from({length:30},(_,i)=><option value={i+1}>Episode {i+1}</option>)}</select></label><p>Use the Vidsrc player controls for subtitles and playback options.</p></div>}</main>}
     {!player&&<main className="page-content">
       {section==='Home'&&<><section className="hero hero-carousel" style={activeHero?.image?{backgroundImage:'linear-gradient(90deg,#08090bf5 0%,#08090bdc 43%,#08090b45 100%),url('+JSON.stringify(activeHero.image)+')'}:{}}><div className="hero-copy"><span className="eyebrow"><Flame size={14}/> {activeHero?.kind||'VISTORA FEATURED'}</span><h1>{activeHero?.item||activeHero?.event||activeHero?.episodeSlide?activeHero.title:activeHero?.live?'Live moments,':'Stories worth'}<br/><em>{activeHero?.item?'Now on VISTORA.':activeHero?.episodeSlide?'New episode.':activeHero?.event?'Watch live on VISTORA.':activeHero?.live?'all in one place.':'staying in for.'}</em></h1><p>{activeHero?.description||'Discover movies, series and live broadcasts in one place.'}</p><div className="hero-actions"><button className="gold-button" onClick={()=>activeHero?.event?playChannel(activeHero.channel):activeHero?.episodeSlide?openPlayer(activeHero.show,activeHero.season,activeHero.episode):activeHero?.live?go('Live TV'):activeHero?.item?openDetails(activeHero.item):go('Movies')}><Play size={17} fill="currentColor"/> {activeHero?.event?'Open Channel':activeHero?.episodeSlide?'Watch Episode':activeHero?.live?'Explore Live TV':activeHero?.item?'View Details':'Explore Movies'}</button><button className="ghost-button" onClick={()=>go('Live TV')}><Radio size={17}/> Live TV</button></div><div className="hero-dots">{heroSlides.map((slide,i)=><button key={i} aria-label={'Show banner '+(i+1)} className={i===heroIndex?'active':''} onClick={()=>setHeroIndex(i)}/>)}</div></div><div className="hero-carousel-meta"><span>VISTORA ORIGINAL DISCOVERY</span><strong>{String((heroIndex%Math.max(1,heroSlides.length))+1).padStart(2,'0')} / {String(Math.max(1,heroSlides.length)).padStart(2,'0')}</strong></div></section>
         {rows.map(([name,data,target])=><section className="content-section" key={name}><div className="section-head"><div><span className="eyebrow">DISCOVER</span><h2>{name}</h2></div><button onClick={()=>go(target)}>See All</button></div><div className="poster-row">{data.slice(0,15).map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>openDetails(item)}/>)}</div></section>)}
