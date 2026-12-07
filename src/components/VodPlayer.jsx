@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import mpegts from 'mpegts.js';
 
-export default function VodPlayer({ src, subtitles = [] }) {
+export default function VodPlayer({ src, format = '', subtitles = [] }) {
   const videoRef = useRef(null);
   const engineRef = useRef(null);
   const [status, setStatus] = useState('Preparing video…');
@@ -27,8 +27,9 @@ export default function VodPlayer({ src, subtitles = [] }) {
       if (disposed) return;
       const absoluteSrc = new URL(String(src), window.location.href).toString();
       const source = absoluteSrc.toLowerCase();
-      const isHls = /\\.m3u8(?:$|[?#])/.test(source);
-      const isTransportStream = /\\.ts(?:$|[?#])/.test(source) || /_ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
+      const ext = String(format || '').toLowerCase();
+      const isHls = ext === 'm3u8' || /\\.m3u8(?:$|[?#])/.test(source);
+      const isTransportStream = ext === 'ts' || /\\.ts(?:$|[?#])/.test(source) || /_ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
 
       if (isHls && Hls.isSupported()) {
         report('Loading HLS stream…');
@@ -51,6 +52,9 @@ export default function VodPlayer({ src, subtitles = [] }) {
         });
         engine.attachMediaElement(video);
         engine.load();
+      } else if (['mkv','avi','wmv','flv'].includes(ext)) {
+        report('Provider format .' + ext + ' is not reliably supported by Android/Chrome. This source needs server-side remux/transcoding to HLS or MP4.');
+        return;
       } else {
         report('Using native browser playback…');
         video.src = absoluteSrc;
