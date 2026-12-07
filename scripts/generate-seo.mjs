@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 
-const SITE = process.env.SITE_URL || 'https://jokstream-site.onrender.com';
+const SITE = process.env.SITE_URL || 'https://vistora-eu9.pages.dev';
 const HOSTS = ['https://vidsrc.sh','https://vidsrc2.ru','https://vidsrc.ir'];
 const FLIX = 'https://jokflix.abdonarjah.workers.dev';
 const IMAGE = 'https://image.tmdb.org/t/p/';
@@ -16,7 +16,7 @@ async function detail(type,entry){
   const tmdb=String(d.tmdb_id||entry.tmdb_id||'');
   let meta={};if(tmdb){try{meta=await get(FLIX+'/api/'+type+'/'+encodeURIComponent(tmdb));}catch{}}
   const name=meta.title||meta.name||d.title||entry.title||'Untitled';
-  return {type,id:String(d.imdb_id||entry.imdb_id||id),tmdb,name,description:meta.overview||('Discover '+name+' on JOKSTREAM.'),year:String(meta.release_date||meta.first_air_date||d.year||'').slice(0,4),image:meta.backdrop_path?IMAGE+'w1280'+meta.backdrop_path:(d.poster?(/^(https?:)?\/\//.test(d.poster)?d.poster:IMAGE+'w780'+d.poster):''),poster:meta.poster_path?IMAGE+'w500'+meta.poster_path:'',rating:Number(meta.vote_average||d.imdb_rating||0),seasons:Array.isArray(d.seasons)?d.seasons:[]};
+  return {type,id:String(d.imdb_id||entry.imdb_id||id),tmdb,name,description:meta.overview||('Discover '+name+' on VISTORA.'),year:String(meta.release_date||meta.first_air_date||d.year||'').slice(0,4),image:meta.backdrop_path?IMAGE+'w1280'+meta.backdrop_path:(d.poster?(/^(https?:)?\/\//.test(d.poster)?d.poster:IMAGE+'w780'+d.poster):''),poster:meta.poster_path?IMAGE+'w500'+meta.poster_path:'',rating:Number(meta.vote_average||d.imdb_rating||0),seasons:Array.isArray(d.seasons)?d.seasons:[]};
  }catch{}}
  return null;
 }
