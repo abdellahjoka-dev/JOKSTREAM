@@ -95,10 +95,16 @@ async function providerPage(type,page=1){
 }
 async function resolveTitle(entry,type){
  const id=String(entry.id||entry.source_id||'').trim();if(!id)return null;
- const d=await json(VOD+'/item/'+encodeURIComponent(id),{signal:AbortSignal.timeout(15000)});
- const m=d.metadata||{},tv=type==='tv'||d.kind==='series',name=d.title||entry.title||'Untitled';
- const item={...entry,...d,id:d.id||id,source_id:d.source_id||entry.source_id||id.replace(/^(movie|series)_/,''),media_type:tv?'tv':'movie',title:name,name:tv?name:undefined,poster_path:d.logo_url||m.cover||m.movie_image||entry.logo_url||'',backdrop_path:m.backdrop_path||'',overview:m.plot||m.overview||'',vote_average:Number(m.rating||0),release_date:m.releaseDate||m.release_date||m.year||'',first_air_date:m.releaseDate||m.release_date||'',genres:d.group_name?[{name:d.group_name}]:[],production_companies:[],provider_metadata:m,playbackUrl:vodUrl(d.playback||(d.kind==='movie'?'/media/'+encodeURIComponent(d.id):'')),episodesEndpoint:d.episodesEndpoint||'',seasons:[]};
- if(tv&&item.episodesEndpoint){try{const x=await json(vodUrl(item.episodesEndpoint),{signal:AbortSignal.timeout(18000)});item.seasons=Array.isArray(x.seasons)?x.seasons.map(season=>({...season,episodes:(season.episodes||[]).map(ep=>({...ep,playback:vodUrl(ep.playback)}))})):[];item.overview=x.series?.plot||item.overview;const backdrop=x.series?.backdrop_path;item.backdrop_path=(Array.isArray(backdrop)?backdrop[0]:backdrop)||item.backdrop_path;item.provider_metadata={...m,...(x.series||{})};}catch{}}
+ const d=await json(VOD+'/item/'+encodeURIComponent(id),{signal:AbortSignal.timeout(20000)});
+ const parseMeta=value=>{if(value&&typeof value==='object')return value;if(typeof value==='string'){try{return JSON.parse(value)}catch{}}return {};};
+ const m={...parseMeta(entry.metadata_json),...parseMeta(d.metadata_json),...parseMeta(d.metadata)};
+ const tv=type==='tv'||d.kind==='series'||String(d.id||id).startsWith('series_'),name=d.title||entry.title||'Untitled';
+ const sourceId=String(d.source_id||entry.source_id||String(d.id||id).replace(/^(movie|series)_/,''));
+ const normalizeEpisode=ep=>{const meta=parseMeta(ep.metadata_json||ep.info);const episodeId=ep.source_id||ep.stream_id||ep.id;const ext=ep.container_extension||ep.extension||meta.container_extension||'mp4';const raw=ep.playback||ep.url||ep.stream_url||ep.direct_source||(episodeId?'/media/episode_'+String(episodeId)+'_'+String(ext):'');return {...ep,episode_num:Number(ep.episode_num??ep.episode_number??ep.episode??1),title:ep.title||ep.name||('Episode '+(ep.episode_num??ep.episode_number??'')),poster_path:ep.logo_url||ep.cover||ep.info?.movie_image||'',playback:vodUrl(raw)};};
+ const rawSeasons=Array.isArray(d.seasons)?d.seasons:(Array.isArray(m.seasons)?m.seasons:[]);
+ const seasons=rawSeasons.map((season,index)=>({...season,season_number:Number(season.season_number??season.number??index+1),episodes:Array.isArray(season.episodes)?season.episodes.map(normalizeEpisode):[]}));
+ const item={...entry,...d,id:d.id||id,source_id:sourceId,media_type:tv?'tv':'movie',title:name,name:tv?name:undefined,poster_path:d.logo_url||m.cover||m.movie_image||entry.logo_url||'',backdrop_path:m.backdrop_path||'',overview:m.plot||m.overview||'',vote_average:Number(m.rating||0),release_date:m.releaseDate||m.release_date||m.year||'',first_air_date:m.releaseDate||m.release_date||'',genres:d.group_name?[{name:d.group_name.replace(/^(Movie|Series)-/,'')}]:[],production_companies:[],provider_metadata:m,playbackUrl:vodUrl(d.playback||(d.kind==='movie'?'/media/'+encodeURIComponent(sourceId):'')),episodesEndpoint:d.episodesEndpoint||'',seasons};
+ if(tv&&item.episodesEndpoint&&!item.seasons.some(s=>s.episodes.length)){try{const x=await json(vodUrl(item.episodesEndpoint),{signal:AbortSignal.timeout(20000)});const fromEndpoint=Array.isArray(x.seasons)?x.seasons:[];item.seasons=fromEndpoint.map((season,index)=>({...season,season_number:Number(season.season_number??season.number??index+1),episodes:(season.episodes||[]).map(normalizeEpisode)}));item.overview=x.series?.plot||item.overview;const backdrop=x.series?.backdrop_path;item.backdrop_path=(Array.isArray(backdrop)?backdrop[0]:backdrop)||item.backdrop_path;item.provider_metadata={...m,...(x.series||{})};}catch{}}
  return item;
 }
 function App() {
@@ -157,8 +163,11 @@ function App() {
     setLoading(true);setNotice('');
     try{
       const d=await providerPage(type,next);
-      const categoryData=await json(VOD+'/categories',{signal:AbortSignal.timeout(12000)}).catch(()=>({categories:[]}));
-      setCatalogCategories((categoryData.categories||[]).filter(x=>x.kind===(type==='tv'?'series':'movie')));
+      const categoryData=await json(VOD+'/categories',{signal:AbortSignal.timeout(15000)}).catch(()=>({categories:[]}));
+      const categoryRows=Array.isArray(categoryData.categories)?categoryData.categories:Array.isArray(categoryData.items)?categoryData.items:Array.isArray(categoryData)?categoryData:[];
+      const categoryKind=type==='tv'?'series':'movie';
+      const validCategories=categoryRows.filter(x=>(x.kind||x.type)===categoryKind&&Number(x.item_count??x.count??1)>0);
+      setCatalogCategories(validCategories.length?validCategories:[...new Set(d.result.map(x=>String(x.group_name||'').replace(/^(Movie|Series)-/,'' )).filter(Boolean))].map(name=>({name,kind:categoryKind,item_count:1})));
       const rows=await Promise.all(d.result.map(x=>resolveTitle(x,type)));
       setItems(rows.filter(Boolean));setPage(next);setHasNext(next*15<d.total);setGenreFilter('All');setCompanyFilter('All');
       if(!rows.filter(Boolean).length&&!append)setNotice('No provider titles returned for this page.');
