@@ -232,14 +232,17 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
 
   return (
     <div className="vod-player">
-      <video ref={videoRef} controls playsInline preload="metadata">
-        {tracks.map((track, index) => (
-          <track key={track.id || index} kind="subtitles" src={track.src || track.url}
-            srcLang={track.language || track.srclang || 'und'}
-            label={track.label || track.language || 'Subtitle ' + (index + 1)}
-            default={!!track.default} />
-        ))}
-      </video>
+      <div className="vod-video-frame">
+        <video ref={videoRef} controls playsInline preload="metadata">
+          {tracks.map((track, index) => (
+            <track key={track.id || index} kind="subtitles" src={track.src || track.url}
+              srcLang={track.language || track.srclang || 'und'}
+              label={track.label || track.language || 'Subtitle ' + (index + 1)}
+              default={!!track.default} />
+          ))}
+        </video>
+        <p className="vod-player-status" role="status">{status}</p>
+      </div>
       {tracks.length > 0 ? (
         <label className="vod-subtitle-picker">
           <span>Subtitles</span>
@@ -255,7 +258,6 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
       ) : (
         <p className="vod-subtitle-empty">No subtitle tracks were supplied for this title.</p>
       )}
-      <p className="vod-player-status" role="status">{status}</p>
       <section className="vod-diagnostic-panel" style={{ marginTop: 12, padding: 12, border: '1px solid #66501c', borderRadius: 10, background: '#11100c', color: '#e8dfc7' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
           <strong style={{ fontSize: 13 }}>Player test</strong>
