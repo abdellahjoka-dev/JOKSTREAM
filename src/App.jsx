@@ -155,6 +155,8 @@ function App() {
     setLoading(true);setNotice('');
     try{
       const d=await providerPage(type,next);
+      const categoryData=await json(VOD+'/categories',{signal:AbortSignal.timeout(12000)}).catch(()=>({categories:[]}));
+      setCatalogCategories((categoryData.categories||[]).filter(x=>x.kind===(type==='tv'?'series':'movie')));
       const rows=await Promise.all(d.result.map(x=>resolveTitle(x,type)));
       setItems(rows.filter(Boolean));setPage(next);setHasNext(next*15<d.total);setGenreFilter('All');setCompanyFilter('All');
       if(!rows.filter(Boolean).length&&!append)setNotice('No provider titles returned for this page.');
