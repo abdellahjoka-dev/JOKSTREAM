@@ -30,7 +30,7 @@ const aboutHtml=`<!doctype html>
   description:'VISTORA is an online entertainment destination for discovering movies, television series, new episodes and live TV channels.',
   inLanguage:'en',
   isPartOf:{'@type':'WebSite',name:'VISTORA',url:SITE+'/'},
-  mainEntity:{'@type':'Organization',name:'VISTORA',alternateName:'JOK Stream',url:SITE+'/',description:'An online entertainment platform for discovering movies, television series, the latest episodes and live TV channels.'}
+  mainEntity:{'@type':'Organization',name:'VISTORA',alternateName:'VISTORA',url:SITE+'/',description:'An online entertainment platform for discovering movies, television series, the latest episodes and live TV channels.'}
 })}</script>
 <style>body{margin:0;background:#080909;color:#f5f2e9;font:16px/1.7 Arial,sans-serif}main{max-width:850px;margin:8vh auto;padding:28px}h1,h2{color:#e7bd58}a{color:#e7bd58} .eyebrow{letter-spacing:.16em;color:#e7bd58;font-size:12px}</style>
 </head>
