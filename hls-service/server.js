@@ -183,7 +183,7 @@ async function handleHls(req, res, id, fileName, url) {
         "cache-control": "no-store",
         "x-content-type-options": "nosniff"
       });
-      return return res.end(req.method === "HEAD" ? undefined : rewritten);
+      return res.end(req.method === "HEAD" ? undefined : rewritten);
     }
     if (!/^seg-[0-9]{6}\.ts$/.test(fileName)) return json(res, 404, { error: "segment_not_found" });
     if (!session || session.cleaned) return json(res, 404, { error: "hls_session_expired" });
