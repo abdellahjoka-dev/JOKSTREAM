@@ -55,6 +55,8 @@ export default function LivePlayer({ channel, onStatus }) {
     const video = videoRef.current;
     if (!video || !channel?.id) return undefined;
 
+    setDiagnostics([]);
+    setCopyState('Copy test report');
     let disposed = false;
     let mode = 'starting';
     let fallbackStarted = false;
@@ -279,7 +281,8 @@ export default function LivePlayer({ channel, onStatus }) {
         hls.attachMedia(video);
       } catch (error) {
         if (!disposed) {
-          startMpegtsFallback('HLS setup failed: ' +
+          record('hls-setup-failed', { error: error?.name || 'Error', message: error?.message || String(error) });
+          startMpegtsFallback('HLS setup failed: '
             (error?.message || 'unknown error') + '.');
         }
       }
