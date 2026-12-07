@@ -79,6 +79,29 @@ export async function onRequest({ request, env, params }) {
     ? "no-store"
     : "private, max-age=30");
 
+  const contentType = upstream.headers.get("content-type") || "";
+  if (contentType.includes("application/json") && request.method !== "HEAD") {
+    try {
+      const payload = await upstream.json();
+      const rewrite = value => {
+        if (typeof value === "string") {
+          try {
+            const url = new URL(value);
+            const source = url.hostname === "172.110.220.61" ? "a" : url.hostname === "23.227.147.172" ? "b" : "";
+            const match = url.pathname.match(/^\/images\/([A-Za-z0-9._-]{1,120})$/);
+            if (source && match) return incoming.origin + "/api/vod/image/" + source + "/" + match[1];
+          } catch {}
+          return value;
+        }
+        if (Array.isArray(value)) return value.map(rewrite);
+        if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,rewrite(v)]));
+        return value;
+      };
+      return new Response(JSON.stringify(rewrite(payload)), {status:upstream.status,headers:responseHeaders});
+    } catch {
+      return errorResponse("Invalid live gateway response", 502);
+    }
+  }
   return new Response(request.method === "HEAD" ? null : upstream.body, {
     status: upstream.status,
     headers: responseHeaders
