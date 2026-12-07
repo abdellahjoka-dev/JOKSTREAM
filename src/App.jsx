@@ -245,7 +245,7 @@ function App() {
     let cancelled=false;
     const loadRoute=(event)=>{
       setPlayer(null);
-      if(event?.state?.vistoraSection){setSection(event.state.vistoraSection);setSelected(null);return;}
+      if(event?.state?.vistoraSection&&!event.state.vistoraTitle){setSection(event.state.vistoraSection);setSelected(null);return;}
       const path=window.location.pathname;
       const titleMatch=path.match(/^\/title\/(movie|series)\/([^/]+)/);
       const episodeMatch=path.match(/^\/episode\/([^/]+)\/s(\d+)\/e(\d+)/);
