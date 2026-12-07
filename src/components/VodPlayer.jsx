@@ -1,0 +1,104 @@
+import React, { useEffect, useRef, useState } from 'react';
+import Hls from 'hls.js';
+import mpegts from 'mpegts.js';
+
+export default function VodPlayer({ src, format = '', subtitles = [] }) {
+  const videoRef = useRef(null);
+  const engineRef = useRef(null);
+  const [status, setStatus] = useState('Preparing video…');
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !src) return undefined;
+    let disposed = false;
+    let engine = null;
+    const cleanup = () => {
+      if (!engine) return;
+      try { engine.destroy?.(); } catch {}
+      try { engine.pause?.(); } catch {}
+      try { engine.unload?.(); } catch {}
+      try { engine.detachMediaElement?.(); } catch {}
+      engine = null;
+      engineRef.current = null;
+    };
+    const report = value => { if (!disposed) setStatus(value); };
+
+    const start = async () => {
+      if (disposed) return;
+      const absoluteSrc = new URL(String(src), window.location.href).toString();
+      const source = absoluteSrc.toLowerCase();
+      const ext = String(format || '').toLowerCase();
+      const isHls = ext === 'm3u8' || /\\.m3u8(?:$|[?#])/.test(source);
+      const isTransportStream = ext === 'ts' || /\\.ts(?:$|[?#])/.test(source) || /_ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
+
+      if (isHls && Hls.isSupported()) {
+        report('Loading HLS stream…');
+        engine = new Hls({ enableWorker: true, lowLatencyMode: false, backBufferLength: 45 });
+        engineRef.current = engine;
+        engine.on(Hls.Events.ERROR, (_event, data) => {
+          if (data?.fatal) report('HLS playback error: ' + (data.details || data.type || 'unknown error'));
+        });
+        engine.loadSource(absoluteSrc);
+        engine.attachMedia(video);
+      } else if (isTransportStream && mpegts.isSupported()) {
+        report('Loading MPEG-TS stream…');
+        engine = mpegts.createPlayer({ type: 'mpegts', isLive: false, url: absoluteSrc }, {
+          enableWorker: true, enableStashBuffer: true, stashInitialSize: 256 * 1024,
+          lazyLoad: false, autoCleanupSourceBuffer: true
+        });
+        engineRef.current = engine;
+        engine.on(mpegts.Events.ERROR, (type, detail, info) => {
+          report('MPEG-TS playback error: ' + [type, detail, info?.msg].filter(Boolean).join(' / '));
+        });
+        engine.attachMediaElement(video);
+        engine.load();
+      } else if (['mkv','avi','wmv','flv'].includes(ext)) {
+        report('Provider format .' + ext + ' is not reliably supported by Android/Chrome. This source needs server-side remux/transcoding to HLS or MP4.');
+        return;
+      } else {
+        report('Using native browser playback…');
+        video.src = absoluteSrc;
+        video.load();
+      }
+
+      try {
+        await video.play();
+        report('Playing');
+      } catch {
+        report('Ready. Tap Play to start video and sound.');
+      }
+    };
+
+    const onPlaying = () => report('Playing');
+    const onWaiting = () => report('Buffering…');
+    const onError = () => report(/_mkv(?:$|[?#])|\\.mkv(?:$|[?#])/.test(String(src).toLowerCase()) ? 'Provider supplied MKV; this browser may not decode MKV. Try an MP4 source.' : 'Browser could not decode this provider video format.');
+    video.addEventListener('playing', onPlaying);
+    video.addEventListener('waiting', onWaiting);
+    video.addEventListener('error', onError);
+    start();
+
+    return () => {
+      disposed = true;
+      video.removeEventListener('playing', onPlaying);
+      video.removeEventListener('waiting', onWaiting);
+      video.removeEventListener('error', onError);
+      cleanup();
+      video.removeAttribute('src');
+      video.load();
+    };
+  }, [src]);
+
+  return (
+    <div className="vod-player">
+      <video ref={videoRef} controls playsInline preload="metadata">
+        {subtitles.filter(track => track && (track.src || track.url)).map((track, index) => (
+          <track key={track.id || index} kind="subtitles" src={track.src || track.url}
+            srcLang={track.language || track.srclang || 'und'}
+            label={track.label || track.language || 'Subtitle ' + (index + 1)}
+            default={!!track.default} />
+        ))}
+      </video>
+      <p className="vod-player-status" role="status">{status}</p>
+    </div>
+  );
+}
