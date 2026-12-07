@@ -75,7 +75,7 @@ const sortPlaylistGroups = names => {
 const readStore = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } };
 const titleOf = x => x?.title || x?.name || 'Untitled';
 const yearOf = x => String(x?.release_date || x?.first_air_date || x?.year || '').slice(0,4);
-const posterOf = (p, size='w500') => !p ? '' : (/^https?:\/\//i.test(p) ? p : IMAGE + size + p);
+const posterOf = (p, size='w500') => !p ? '' : (String(p).startsWith('/') || /^https?:\/\//i.test(p) ? p : IMAGE + size + p);
 const typeOf = x => x?.media_type === 'tv' || x?.first_air_date ? 'tv' : 'movie';
 const slugify = value => String(value||'title').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,70)||'title';
 const titlePath = item => '/title/'+(item.media_type==='tv'?'series':'movie')+'/'+encodeURIComponent(item.id)+'/'+slugify(titleOf(item))+'/';
