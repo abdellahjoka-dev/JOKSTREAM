@@ -4,9 +4,9 @@ This service is the media-format adapter for live TV. It does not own the channe
 
 ## Request path
 
-Browser → Cloudflare Pages Function → this HLS service → jalokaahmed child Worker → existing master proxy.
+Browser → Cloudflare Pages Function → this HLS service → same-origin Cloudflare Pages live endpoint → jalokaahmed child Worker → existing master proxy.
 
-The child Worker remains the authenticated relay to the master proxy. FFmpeg reads its absolute /stream/{id} URL server-to-server, converts the incoming MPEG-TS stream to HLS, and converts audio to AAC. The browser receives only same-origin /api/live/hls/... URLs.
+The Pages Function remains the only component holding the child Worker token. FFmpeg reads the public same-origin /api/live/stream/{id}.ts endpoint server-to-server; Pages adds the existing child token internally. FFmpeg converts the incoming MPEG-TS stream to HLS and converts audio to AAC. The browser receives only same-origin /api/live/hls/... URLs. This adds one internal hop but avoids copying the existing write-only child secret into another platform.
 
 ## Runtime
 
@@ -22,8 +22,8 @@ Recommended initial settings:
 ## Required secrets / environment
 
 On the HLS service:
-- LIVE_GATEWAY_URL: base URL of the existing child Worker.
-- LIVE_CHILD_TOKEN: the existing bearer token accepted by that child Worker.
+- LIVE_GATEWAY_URL: site origin, e.g. https://vistora-eu9.pages.dev.
+- LIVE_CHILD_TOKEN: optional; leave unset when using the same-origin Pages endpoint.
 - HLS_SERVICE_TOKEN: a new long random secret used to authenticate Pages Function requests.
 - STREAM_SIGNING_SECRET: a stable long random HMAC secret for stream tickets.
 
