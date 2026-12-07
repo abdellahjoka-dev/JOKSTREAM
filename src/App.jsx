@@ -8,8 +8,8 @@ import LivePlayer from './components/LivePlayer.jsx';
 import ChatRoom from './components/ChatRoom.jsx';
 
 const API = '/api/live';
-const FLIX = 'https://jokflix.abdonarjah.workers.dev';
-const VIDSRC = 'https://vidsrc.sh';
+const VOD = '/api/vod';
+
 const IMAGE = 'https://image.tmdb.org/t/p/';
 
 
@@ -84,46 +84,20 @@ async function json(url, options={}) {
   if (!r.ok) throw new Error('Request failed (' + r.status + ')');
   return r.json();
 }
-async function providerPage(type, page=1) {
-  const route = type === 'tv' ? 'tvshows' : 'movies';
-  let last;
-  for (const host of [VIDSRC, 'https://vidsrc2.ru', 'https://vidsrc.ir']) {
-    try {
-      const d = await json(host + '/' + route + '/latest/page-' + page + '.json', {signal:AbortSignal.timeout(10000), cache:'no-store'});
-      if (Array.isArray(d.result)) return d;
-    } catch (e) { last=e; }
-  }
-  throw last || new Error('Video catalogue is unavailable');
+async function providerPage(type,page=1){
+ const kind=type==='tv'?'series':'movie';
+ const d=await json(VOD+'/catalog?type='+kind+'&page='+page+'&limit=15',{signal:AbortSignal.timeout(20000)});
+ if(!d.ready)throw new Error('Provider catalogue is not ready');
+ if(!Array.isArray(d.items))throw new Error('Invalid provider catalogue response');
+ return {result:d.items,total:Number(d.total||0)};
 }
-async function resolveTitle(entry, type) {
-  const lookup = String(entry.imdb_id || entry.tmdb_id || '').trim();
-  if (!lookup) return null;
-  for (const host of [VIDSRC, 'https://vidsrc.ir', 'https://vidsrc2.ru']) {
-    try {
-      const d = await json(host + '/info/' + type + '/' + encodeURIComponent(lookup) + '.json', {signal:AbortSignal.timeout(9000)});
-      if (d.status_code !== 200 || d.type !== type || !d.embed_url) continue;
-      const id = String(d.tmdb_id || entry.tmdb_id || '');
-      let meta = {};
-      if (id) {
-        try { meta = await json(FLIX + '/api/' + type + '/' + encodeURIComponent(id), {signal:AbortSignal.timeout(7000)}); } catch {}
-      }
-      return {
-        ...meta, id:meta.id || id || d.imdb_id || lookup, tmdb_id:id,
-        imdb_id:d.imdb_id || entry.imdb_id || lookup, media_type:type,
-        title:meta.title || meta.name || d.title || entry.title || 'Untitled',
-        name:type==='tv' ? (meta.name || d.title || entry.title) : undefined,
-        poster_path:d.poster || meta.poster_path || null,
-        backdrop_path:meta.backdrop_path || null,
-        vote_average:Number(d.imdb_rating || meta.vote_average || 0),
-        release_date:type==='movie' ? (meta.release_date || (d.year ? d.year+'-01-01' : '')) : undefined,
-        first_air_date:type==='tv' ? (meta.first_air_date || (d.year ? d.year+'-01-01' : '')) : undefined,
-        overview:meta.overview || 'Available from the connected video provider.',
-        vidsrc_available:true, vidsrc_quality:d.quality || entry.quality || '',
-        vidsrc_seasons:Array.isArray(d.seasons) ? d.seasons : []
-      };
-    } catch {}
-  }
-  return null;
+async function resolveTitle(entry,type){
+ const id=String(entry.id||entry.source_id||'').trim();if(!id)return null;
+ const d=await json(VOD+'/item/'+encodeURIComponent(id),{signal:AbortSignal.timeout(15000)});
+ const m=d.metadata||{},tv=type==='tv'||d.kind==='series',name=d.title||entry.title||'Untitled';
+ const item={...entry,...d,id:d.id||id,source_id:d.source_id||entry.source_id||id.replace(/^(movie|series)_/,''),media_type:tv?'tv':'movie',title:name,name:tv?name:undefined,poster_path:d.logo_url||m.cover||m.movie_image||entry.logo_url||'',backdrop_path:m.backdrop_path||'',overview:m.plot||m.overview||'',vote_average:Number(m.rating||0),release_date:m.releaseDate||m.release_date||m.year||'',first_air_date:m.releaseDate||m.release_date||'',genres:d.group_name?[{name:d.group_name}]:[],production_companies:[],provider_metadata:m,playbackUrl:d.playback||(d.kind==='movie'?VOD+'/media/'+encodeURIComponent(d.id):''),episodesEndpoint:d.episodesEndpoint||'',seasons:[]};
+ if(tv&&item.episodesEndpoint){try{const x=await json(VOD+item.episodesEndpoint,{signal:AbortSignal.timeout(18000)});item.seasons=Array.isArray(x.seasons)?x.seasons:[];item.overview=x.series?.plot||item.overview;item.backdrop_path=(x.series?.backdrop_path||[])[0]||item.backdrop_path;item.provider_metadata={...m,...(x.series||{})};}catch{}}
+ return item;
 }
 function App() {
   const [section,setSection]=useState(()=>{
@@ -168,31 +142,22 @@ function App() {
     setSaved(next); try{localStorage.setItem('vistora_mylist',JSON.stringify(next));}catch{}
   };
   const loadHome=useCallback(async()=>{
-    setLoading(true); setNotice('');
-    try {
-      const [m1,t1,m2,t2]=await Promise.all([providerPage('movie',1),providerPage('tv',1),providerPage('movie',2),providerPage('tv',2)]);
-      const [mr,tr]=await Promise.all([
-        Promise.all([...(m1.result||[]),...(m2.result||[])].slice(0,30).map(x=>resolveTitle(x,'movie'))),
-        Promise.all([...(t1.result||[]),...(t2.result||[])].slice(0,30).map(x=>resolveTitle(x,'tv')))
-      ]);
-      const movies=mr.filter(Boolean).sort((a,b)=>Date.parse(b.release_date||b.first_air_date||'')-Date.parse(a.release_date||a.first_air_date||''));
-      const shows=tr.filter(Boolean).sort((a,b)=>Date.parse(b.release_date||b.first_air_date||'')-Date.parse(a.release_date||a.first_air_date||''));
-      setHome({movies,shows,topMovies:[...movies].sort((a,b)=>Number(b.vote_average||0)-Number(a.vote_average||0)),topShows:[...shows].sort((a,b)=>Number(b.vote_average||0)-Number(a.vote_average||0))});
-    } catch(e){setNotice('The catalogue is temporarily unavailable. '+e.message);}
-    finally{setLoading(false);}
+    setLoading(true);setNotice('');
+    try{
+      const [m,t]=await Promise.all([providerPage('movie',1),providerPage('tv',1)]);
+      const [mr,tr]=await Promise.all([Promise.all(m.result.slice(0,15).map(x=>resolveTitle(x,'movie'))),Promise.all(t.result.slice(0,15).map(x=>resolveTitle(x,'tv')))]);
+      const movies=mr.filter(Boolean),shows=tr.filter(Boolean);
+      setHome({movies,shows,topMovies:[...movies].sort((a,b)=>b.vote_average-a.vote_average),topShows:[...shows].sort((a,b)=>b.vote_average-a.vote_average)});
+    }catch(e){setNotice('Provider catalogue unavailable. '+e.message);}finally{setLoading(false);}
   },[]);
   const loadBrowse=useCallback(async(type,next=1,append=false)=>{
     setLoading(true);setNotice('');
     try{
-      const data=await providerPage(type,next);
-      const resolved=await Promise.all((data.result||[]).slice(0,15).map(x=>resolveTitle(x,type)));
-      const good=resolved.filter(Boolean).sort((a,b)=>Date.parse(b.release_date||b.first_air_date||'')-Date.parse(a.release_date||a.first_air_date||''));
-      let nextExists=false;
-      try{const probe=await providerPage(type,next+1);nextExists=Array.isArray(probe.result)&&probe.result.length>0;}catch{nextExists=false;}
-      setItems(good);setPage(next);setHasNext(nextExists);setGenreFilter('All');setCompanyFilter('All');
-      if(!good.length&&!append)setNotice('No available titles were returned by the video catalogue.');
-    }catch(e){setNotice('Could not load titles. '+e.message);}
-    finally{setLoading(false);}
+      const d=await providerPage(type,next);
+      const rows=await Promise.all(d.result.map(x=>resolveTitle(x,type)));
+      setItems(rows.filter(Boolean));setPage(next);setHasNext(next*15<d.total);setGenreFilter('All');setCompanyFilter('All');
+      if(!rows.filter(Boolean).length&&!append)setNotice('No provider titles returned for this page.');
+    }catch(e){setNotice('Could not load titles. '+e.message);}finally{setLoading(false);}
   },[]);
   const liveLoadRef=useRef(false);
   const loadChannels=useCallback(async()=>{
@@ -281,7 +246,7 @@ function App() {
       if(!titleMatch&&!episodeMatch){setSelected(null);return;}
       const type=episodeMatch?'tv':titleMatch[1]==='series'?'tv':'movie';
       const id=decodeURIComponent(episodeMatch?episodeMatch[1]:titleMatch[2]);
-      resolveTitle({imdb_id:id},type).then(item=>{
+      resolveTitle({id},type).then(item=>{
         if(cancelled||!item)return;
         if(episodeMatch)setDetailSeason(Number(episodeMatch[2]));
         setSelected(item);
@@ -325,56 +290,39 @@ function App() {
   },[section]);
   useEffect(()=>{
     let cancelled=false;
-    const shows=home.shows.slice(0,8).filter(show=>show.tmdb_id||show.id);
-    if(!shows.length){setHeroEpisodes([]);return;}
-    (async()=>{
-      const found=await Promise.all(shows.map(async show=>{
-        const seasons=(show.seasons||show.vidsrc_seasons||[]).filter(x=>Number(x.season_number??x.season??0)>0);
-        const latest=seasons.sort((a,b)=>Number(b.season_number??b.season??0)-Number(a.season_number??a.season??0))[0];
-        if(!latest)return null;
-        const seasonNo=Number(latest.season_number??latest.season);
-        try{
-          const data=await json(FLIX+'/api/tv/'+encodeURIComponent(show.tmdb_id||show.id)+'/season/'+seasonNo,{signal:AbortSignal.timeout(9000)});
-          const episodes=(data.episodes||[]).filter(ep=>Number(ep.episode_number)>0).sort((a,b)=>String(b.air_date||'').localeCompare(String(a.air_date||'')));
-          const ep=episodes[0];if(!ep)return null;
-          const air=Date.parse(ep.air_date||'');if(Number.isFinite(air)&&air>Date.now()+45*86400000)return null;
-          return {kind:'NEW EPISODE',title:titleOf(show)+' · '+(ep.name||('Episode '+ep.episode_number)),description:[ep.overview||show.overview,'Season '+seasonNo+' · Episode '+ep.episode_number,ep.air_date].filter(Boolean).join(' · '),image:posterOf(ep.still_path||show.backdrop_path||show.poster_path,'w1280'),show,season:seasonNo,episode:Number(ep.episode_number),air_date:ep.air_date||''};
-        }catch{return null;}
-      }));
-      if(!cancelled)setHeroEpisodes(found.filter(Boolean).sort((a,b)=>String(b.air_date).localeCompare(String(a.air_date))).slice(0,6));
-    })();
+    const found=[];
+    for(const show of home.shows.slice(0,8)){
+      const latest=[...(show.seasons||[])].sort((a,b)=>Number(b.season_number)-Number(a.season_number))[0];
+      const ep=latest?.episodes?.[0];if(!ep)continue;
+      found.push({kind:'NEW EPISODE',title:titleOf(show)+' · '+(ep.title||'Episode '+ep.episode_num),description:[ep.plot||show.overview,'Season '+latest.season_number+' · Episode '+ep.episode_num].filter(Boolean).join(' · '),image:ep.image||show.backdrop_path||show.poster_path,show,season:Number(latest.season_number),episode:Number(ep.episode_num),playback:ep.playback});
+    }
+    if(!cancelled)setHeroEpisodes(found.slice(0,6));
     return()=>{cancelled=true;};
   },[home.shows]);
   useEffect(()=>{
     if(!selected||selected.media_type!=='tv'){setSeasonDetails([]);return;}
-    const available=(selected.seasons||selected.vidsrc_seasons||[]).filter(x=>Number(x.season_number??x.season??0)>0);
     const routeSeason=window.location.pathname.match(/^\/episode\/[^/]+\/s(\d+)\/e\d+/);
-    const first=Number(routeSeason?.[1]||available[0]?.season_number||available[0]?.season||1);
-    let cancelled=false;
-    setDetailSeason(first);setSeasonLoading(true);
-    json(FLIX+'/api/tv/'+encodeURIComponent(selected.tmdb_id||selected.id)+'/season/'+first,{signal:AbortSignal.timeout(12000)})
-      .then(d=>{if(!cancelled)setSeasonDetails(Array.isArray(d.episodes)?d.episodes:[]);})
-      .catch(()=>{if(!cancelled)setSeasonDetails([]);})
-      .finally(()=>{if(!cancelled)setSeasonLoading(false);});
-    return()=>{cancelled=true;};
+    const first=Number(routeSeason?.[1]||(selected.seasons||[])[0]?.season_number||1);
+    const row=(selected.seasons||[]).find(x=>Number(x.season_number)===first)||(selected.seasons||[])[0];
+    setDetailSeason(first);setSeasonDetails(row?.episodes||[]);setSeasonLoading(false);
   },[selected]);
   useEffect(()=>{if(section==='Movies')loadBrowse('movie',1);if(section==='Series')loadBrowse('tv',1);if(section==='Live TV'&&!channels.length)loadChannels();},[section]);
   const openAd=()=>{};
   const openDetails=item=>{setSelected(item);const path=titlePath(item);if(window.location.pathname!==path)window.history.pushState({jokstreamTitle:true},'',path);};
   const closeDetails=()=>{setSelected(null);if(window.location.pathname!=='/')window.history.pushState({},'','/');};
-  const openPlayer=(item,s=1,e=1)=>{openAd();closeDetails();setSeason(s);setEpisode(e);setPlayer({...item,season:s,episode:e});};
+  const openPlayer=(item,s=1,e=1,episodeItem=null)=>{const row=(item.seasons||[]).find(x=>Number(x.season_number)===Number(s));const ep=episodeItem||row?.episodes?.find(x=>Number(x.episode_num)===Number(e))||row?.episodes?.[0];const playbackUrl=item.media_type==='tv'?(ep?.playback||''):(item.playbackUrl||VOD+'/media/'+encodeURIComponent(item.id));closeDetails();setSeason(s);setEpisode(e);setPlayer({...item,season:s,episode:e,playbackUrl});};
   const playChannel=ch=>{setLivePlaybackMessage('Connecting to '+ch.name+'…');setActiveChannel(ch);setPlayer(null);};
   const filteredChannels=useMemo(()=>channels.filter(c=>(group==='All'||c.categoryName===group)&&c.name.toLowerCase().includes(channelQuery.toLowerCase())),[channels,group,channelQuery]);
   const visibleChannels=useMemo(()=>filteredChannels.slice(0,visibleChannelLimit),[filteredChannels,visibleChannelLimit]);
   useEffect(()=>{setVisibleChannelLimit(120);},[group,channelQuery]);
   const filteredSaved=saved.filter(x=>titleOf(x).toLowerCase().includes(search.toLowerCase()));
   const availableGenres=[...new Set(items.flatMap(x=>(x.genres||[]).map(g=>g.name).filter(Boolean)))].sort();
-  const availableCompanies=[...new Set(items.flatMap(x=>(x.production_companies||[]).map(c=>c.name).filter(Boolean)))].sort();
+  const availableCompanies=[];
   const filteredItems=items.filter(x=>(genreFilter==='All'||(x.genres||[]).some(g=>g.name===genreFilter))&&(companyFilter==='All'||(x.production_companies||[]).some(c=>c.name===companyFilter))&&(!search||titleOf(x).toLowerCase().includes(search.toLowerCase())));
   const go=label=>{if(label!=='Live TV')setActiveChannel(null);setSection(label);setMobileMenu(false);setSearch('');setItems([]);setPage(1);setHasNext(false);setGenreFilter('All');setCompanyFilter('All');setNotice('');setLiveError('');};
   const startFullscreen=()=>{const el=playerWrap.current; if(el?.requestFullscreen)el.requestFullscreen().catch(()=>{});else if(el?.webkitRequestFullscreen)el.webkitRequestFullscreen();};
   const nav=[['Home',House],['Movies',Clapperboard],['Series',Tv],['Live TV',Radio],['My List',Bookmark]];
-  const rows=[['Latest Movies',home.movies,'Movies'],['Top Rated Movies',home.topMovies,'Movies'],['Latest Series',home.shows,'Series'],['Top Rated Series',home.topShows,'Series']];
+  const rows=[['Latest Movies',home.movies,'Movies'],['Most Watched',home.topMovies,'Movies'],['Trending Series',home.topShows,'Series']];
   const searchResults=[...home.movies,...home.shows].filter(x=>titleOf(x).toLowerCase().includes(search.toLowerCase()));
   const heroSlides=useMemo(()=>{
     const fresh=[...home.movies,...home.shows].filter(x=>x.backdrop_path||x.poster_path).sort((a,b)=>Date.parse(b.release_date||b.first_air_date||'')-Date.parse(a.release_date||a.first_air_date||'')).slice(0,8);
@@ -389,12 +337,12 @@ function App() {
   useEffect(()=>{if(heroSlides.length<2)return;const id=setInterval(()=>setHeroIndex(i=>(i+1)%heroSlides.length),6500);return()=>clearInterval(id);},[heroSlides.length]);
   return <div className="app-shell">
     <header className="topbar">
-      <button className="brand" onClick={()=>go('Home')}><span className="brand-mark">J</span><span>JOK<span>STREAM</span></span></button>
+      <button className="brand" onClick={()=>go('Home')}><span className="brand-mark">V</span><span>VISTORA</span></button>
       <nav className="desktop-nav">{nav.map(([n,I])=><button key={n} className={section===n?'active':''} onClick={()=>go(n)}><I size={17}/>{n}</button>)}</nav>
       <div className="top-actions"><label className="searchbox"><Search size={17}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search titles"/></label><button className="mobile-menu" onClick={()=>setMobileMenu(!mobileMenu)}><Menu/></button></div>
     </header>
     {mobileMenu&&<nav className="mobile-nav">{nav.map(([n,I])=><button key={n} onClick={()=>go(n)}><I size={18}/>{n}</button>)}</nav>}
-    {player&&<main className="watch-page"><button className="back-link" onClick={()=>setPlayer(null)}><ArrowLeft size={18}/> Back to browsing</button><div className="watch-heading"><div><span className="eyebrow">NOW PLAYING</span><h1>{titleOf(player)}</h1><p>{player.media_type==='tv'?'Season '+player.season+' · Episode '+player.episode:yearOf(player)}</p></div><button className="icon-button" onClick={startFullscreen} aria-label="Fullscreen"><Maximize2/></button></div><div className="vod-stage" ref={playerWrap}><iframe title="VISTORA video player" src={VIDSRC+'/embed/'+(player.media_type==='tv'?'tv/'+(player.imdb_id||player.id)+'/'+player.season+'/'+player.episode:'movie/'+(player.imdb_id||player.id))+'?autoplay=1&colour=e7bd58&ds_lang=ar,es,fr'+(player.media_type==='tv'?'&autonext=1':'')} allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/></div><ChatRoom roomKey={player.media_type==='tv'?'episode:'+String(player.tmdb_id||player.id)+':s'+player.season+':e'+player.episode:'movie:'+String(player.tmdb_id||player.id)} title={titleOf(player)+(player.media_type==='tv'?' · S'+player.season+' E'+player.episode:'')} roomKind={player.media_type==='tv'?'episode':'movie'}/>{player.media_type==='tv'&&<div className="episode-tools"><label>Season <select value={season} onChange={e=>{setSeason(Number(e.target.value));setPlayer({...player,season:Number(e.target.value),episode:1});}}>{Array.from({length:Math.max(1,Number(player.number_of_seasons||player.vidsrc_seasons?.length||5))},(_,i)=><option value={i+1}>Season {i+1}</option>)}</select></label><label>Episode <select value={episode} onChange={e=>{setEpisode(Number(e.target.value));setPlayer({...player,season,episode:Number(e.target.value)});}}>{Array.from({length:30},(_,i)=><option value={i+1}>Episode {i+1}</option>)}</select></label><p>Use the Vidsrc player controls for subtitles and playback options.</p></div>}</main>}
+    {player&&<main className="watch-page"><button className="back-link" onClick={()=>setPlayer(null)}><ArrowLeft size={18}/> Back to browsing</button><div className="watch-heading"><div><span className="eyebrow">NOW PLAYING</span><h1>{titleOf(player)}</h1><p>{player.media_type==='tv'?'Season '+player.season+' · Episode '+player.episode:yearOf(player)}</p></div><button className="icon-button" onClick={startFullscreen} aria-label="Fullscreen"><Maximize2/></button></div><div className="vod-stage" ref={playerWrap}>{player.playbackUrl?<video key={player.playbackUrl} src={player.playbackUrl} controls autoPlay playsInline preload="metadata"/>:<div className="live-placeholder"><Info size={30}/><h3>Playback URL unavailable</h3><p>This title has no active provider stream.</p></div>}</div><ChatRoom roomKey={player.media_type==='tv'?'episode:'+String(player.source_id||player.id)+':s'+player.season+':e'+player.episode:'movie:'+String(player.source_id||player.id)} title={titleOf(player)} roomKind={player.media_type==='tv'?'episode':'movie'}/>{player.media_type==='tv'&&<div className="episode-tools"><label>Season <select value={season} onChange={e=>{const n=Number(e.target.value),row=(player.seasons||[]).find(x=>Number(x.season_number)===n),ep=row?.episodes?.[0];setSeason(n);setEpisode(Number(ep?.episode_num||1));setPlayer({...player,season:n,episode:Number(ep?.episode_num||1),playbackUrl:ep?.playback||''});}}>{(player.seasons||[]).map(x=><option key={x.season_number} value={x.season_number}>{x.name||'Season '+x.season_number}</option>)}</select></label><label>Episode <select value={episode} onChange={e=>{const n=Number(e.target.value),row=(player.seasons||[]).find(x=>Number(x.season_number)===season),ep=row?.episodes?.find(x=>Number(x.episode_num)===n);setEpisode(n);setPlayer({...player,episode:n,playbackUrl:ep?.playback||''});}}>{((player.seasons||[]).find(x=>Number(x.season_number)===season)?.episodes||[]).map(ep=><option key={ep.id} value={ep.episode_num}>{ep.title||'Episode '+ep.episode_num}</option>)}</select></label><p>Playback is served through the VISTORA provider gateway.</p></div>}</main>}
     {!player&&<main className="page-content">
       {section==='Home'&&<><section className="hero hero-carousel" style={activeHero?.image?{backgroundImage:'linear-gradient(90deg,#08090bf5 0%,#08090bdc 43%,#08090b45 100%),url('+JSON.stringify(activeHero.image)+')'}:{}}><div className="hero-copy"><span className="eyebrow"><Flame size={14}/> {activeHero?.kind||'VISTORA FEATURED'}</span><h1>{activeHero?.item||activeHero?.event||activeHero?.episodeSlide?activeHero.title:activeHero?.live?'Live moments,':'Stories worth'}<br/><em>{activeHero?.item?'Now on VISTORA.':activeHero?.episodeSlide?'New episode.':activeHero?.event?'Watch live on VISTORA.':activeHero?.live?'all in one place.':'staying in for.'}</em></h1><p>{activeHero?.description||'Discover movies, series and live broadcasts in one place.'}</p><div className="hero-actions"><button className="gold-button" onClick={()=>activeHero?.event?playChannel(activeHero.channel):activeHero?.episodeSlide?openPlayer(activeHero.show,activeHero.season,activeHero.episode):activeHero?.live?go('Live TV'):activeHero?.item?openDetails(activeHero.item):go('Movies')}><Play size={17} fill="currentColor"/> {activeHero?.event?'Open Channel':activeHero?.episodeSlide?'Watch Episode':activeHero?.live?'Explore Live TV':activeHero?.item?'View Details':'Explore Movies'}</button><button className="ghost-button" onClick={()=>go('Live TV')}><Radio size={17}/> Live TV</button></div><div className="hero-dots">{heroSlides.map((slide,i)=><button key={i} aria-label={'Show banner '+(i+1)} className={i===heroIndex?'active':''} onClick={()=>setHeroIndex(i)}/>)}</div></div><div className="hero-carousel-meta"><span>VISTORA ORIGINAL DISCOVERY</span><strong>{String((heroIndex%Math.max(1,heroSlides.length))+1).padStart(2,'0')} / {String(Math.max(1,heroSlides.length)).padStart(2,'0')}</strong></div></section>
         {rows.map(([name,data,target])=><section className="content-section" key={name}><div className="section-head"><div><span className="eyebrow">DISCOVER</span><h2>{name}</h2></div><button onClick={()=>go(target)}>See All</button></div><div className="poster-row">{data.slice(0,15).map(item=><MovieCard key={item.media_type+'-'+item.id} item={item} onClick={()=>openDetails(item)}/>)}</div></section>)}
@@ -422,9 +370,9 @@ function App() {
       {notice&&<div className="notice"><Info size={17}/>{notice}</div>}
     </main>}
     {selected&&<div className="modal-backdrop" onClick={closeDetails}><section className="detail-modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={closeDetails}><X/></button><div className="detail-art" style={selected.backdrop_path||selected.poster_path?{backgroundImage:'linear-gradient(0deg,#080909 0%,transparent 100%),url('+JSON.stringify(posterOf(selected.backdrop_path||selected.poster_path,'w780'))+')'}:{}}/><div className="detail-body"><span className="eyebrow">{selected.media_type==='tv'?'SERIES':'FEATURED TITLE'}</span><h2>{titleOf(selected)}</h2><div className="detail-meta"><span><Star size={15} fill="currentColor"/> {Number(selected.vote_average||0).toFixed(1)}</span><span><CalendarDays size={15}/> {yearOf(selected)||'—'}</span><span>{selected.vidsrc_quality||'HD'}</span></div><p>{selected.overview||'Available to watch through VISTORA.'}</p><div className="detail-actions"><button className="gold-button" onClick={()=>openPlayer(selected)}><Play size={17} fill="currentColor"/> Watch {selected.media_type==='tv'?'Episode':'Movie'}</button><button className="outline-button" onClick={()=>toggleSaved(selected)}>{saved.some(x=>String(x.id)===String(selected.id))?<Check/>:<Plus/>}{saved.some(x=>String(x.id)===String(selected.id))?'In My List':'My List'}</button></div>
-        {selected.media_type==='tv'&&<div className="season-browser"><div className="season-heading"><h3>Seasons & Episodes</h3><select value={detailSeason} onChange={async e=>{const n=Number(e.target.value);setDetailSeason(n);setSeasonLoading(true);try{const d=await json(FLIX+'/api/tv/'+encodeURIComponent(selected.tmdb_id||selected.id)+'/season/'+n,{signal:AbortSignal.timeout(12000)});setSeasonDetails(Array.isArray(d.episodes)?d.episodes:[]);}catch{setSeasonDetails([]);}finally{setSeasonLoading(false);}}}>{(selected.seasons||selected.vidsrc_seasons||[]).filter(x=>Number(x.season_number??x.season??0)>0).map(x=><option key={x.id||x.season_number||x.season} value={Number(x.season_number??x.season)}>{x.name||'Season '+(x.season_number??x.season)}</option>)}</select></div>{seasonLoading?<div className="loading">Loading episodes…</div>:<div className="episode-list">{seasonDetails.map(ep=><button key={ep.id||ep.episode_number} onClick={()=>openPlayer(selected,detailSeason,Number(ep.episode_number))}><span className="episode-number">{ep.episode_number}</span><span><strong>{ep.name||'Episode '+ep.episode_number}</strong><small>{ep.air_date||''}{ep.runtime?' · '+ep.runtime+' min':''}</small></span><Play size={15}/></button>)}</div>}</div>}</div></section></div>}
+        {selected.media_type==='tv'&&<div className="season-browser"><div className="season-heading"><h3>Seasons & Episodes</h3><select value={detailSeason} onChange={e=>{const n=Number(e.target.value);setDetailSeason(n);setSeasonDetails((selected.seasons||[]).find(x=>Number(x.season_number)===n)?.episodes||[]);}}>{(selected.seasons||[]).map(x=><option key={x.season_number} value={x.season_number}>{x.name||'Season '+x.season_number}</option>)}</select></div>{seasonLoading?<div className="loading">Loading episodes…</div>:<div className="episode-list">{seasonDetails.map(ep=><button key={ep.id||ep.episode_num} onClick={()=>openPlayer(selected,detailSeason,Number(ep.episode_num),ep)}><span className="episode-number">{ep.episode_num}</span><span><strong>{ep.title||'Episode '+ep.episode_num}</strong><small>{ep.duration||ep.plot||''}</small></span><Play size={15}/></button>)}</div>}</div>}}</div></section></div>}
     <nav className="bottom-nav" aria-label="Main navigation">{[['Home',House],['Movies',Clapperboard],['Series',Tv],['Live TV',Radio]].map(([n,I])=><button key={n} className={section===n?'active':''} onClick={()=>go(n)} aria-current={section===n?'page':undefined}><I size={19}/><span>{n==='Live TV'?'Live':n}</span></button>)}</nav>
-    <footer><span className="brand-mark">J</span><span>VISTORA</span><small>Watch More. Feel More.</small></footer>
+    <footer><span className="brand-mark">V</span><span>VISTORA</span><small>Watch More. Feel More.</small></footer>
   </div>;
 }
 function MovieCard({item,onClick}){
