@@ -18,7 +18,7 @@ async function mapLimit(values,limit,fn) {
 const records=[],episodes=[];
 for (const kind of ['movie','series']) {
   let page;
-  try { page=await get('/api/catalog?type='+kind+'&page=1&limit=50'); }
+  try { page=await get('/api/catalog?type='+kind+'&page=1&limit=15'); }
   catch(e) { console.warn('VOD SEO catalogue unavailable:',e.message); continue; }
   if(!page.ready||!Array.isArray(page.items))continue;
   const details=await mapLimit(page.items,8,async row=>{
