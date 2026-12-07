@@ -96,7 +96,7 @@ async function resolveTitle(entry,type){
  const d=await json(VOD+'/item/'+encodeURIComponent(id),{signal:AbortSignal.timeout(15000)});
  const m=d.metadata||{},tv=type==='tv'||d.kind==='series',name=d.title||entry.title||'Untitled';
  const item={...entry,...d,id:d.id||id,source_id:d.source_id||entry.source_id||id.replace(/^(movie|series)_/,''),media_type:tv?'tv':'movie',title:name,name:tv?name:undefined,poster_path:d.logo_url||m.cover||m.movie_image||entry.logo_url||'',backdrop_path:m.backdrop_path||'',overview:m.plot||m.overview||'',vote_average:Number(m.rating||0),release_date:m.releaseDate||m.release_date||m.year||'',first_air_date:m.releaseDate||m.release_date||'',genres:d.group_name?[{name:d.group_name}]:[],production_companies:[],provider_metadata:m,playbackUrl:d.playback||(d.kind==='movie'?VOD+'/media/'+encodeURIComponent(d.id):''),episodesEndpoint:d.episodesEndpoint||'',seasons:[]};
- if(tv&&item.episodesEndpoint){try{const x=await json(VOD+item.episodesEndpoint,{signal:AbortSignal.timeout(18000)});item.seasons=Array.isArray(x.seasons)?x.seasons:[];item.overview=x.series?.plot||item.overview;item.backdrop_path=(x.series?.backdrop_path||[])[0]||item.backdrop_path;item.provider_metadata={...m,...(x.series||{})};}catch{}}
+ if(tv&&item.episodesEndpoint){try{const x=await json(VOD+item.episodesEndpoint,{signal:AbortSignal.timeout(18000)});item.seasons=Array.isArray(x.seasons)?x.seasons:[];item.overview=x.series?.plot||item.overview;const backdrop=x.series?.backdrop_path;item.backdrop_path=(Array.isArray(backdrop)?backdrop[0]:backdrop)||item.backdrop_path;item.provider_metadata={...m,...(x.series||{})};}catch{}}
  return item;
 }
 function App() {
