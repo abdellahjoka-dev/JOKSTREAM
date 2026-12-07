@@ -152,7 +152,9 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
         contentType: head.headers.get('content-type'),
         contentLength: head.headers.get('content-length'),
         acceptRanges: head.headers.get('accept-ranges'),
-        contentRange: head.headers.get('content-range')
+        contentRange: head.headers.get('content-range'),
+        finalPath: (() => { try { return new URL(head.url).pathname; } catch { return null; } })(),
+        redirected: head.redirected
       };
     } catch (error) {
       result.requests.head = { error: error?.name + ': ' + (error?.message || String(error)) };
@@ -186,6 +188,8 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
         contentLength: response.headers.get('content-length'),
         acceptRanges: response.headers.get('accept-ranges'),
         contentRange: response.headers.get('content-range'),
+        finalPath: (() => { try { return new URL(response.url).pathname; } catch { return null; } })(),
+        redirected: response.redirected,
         bytesRead: bytes.length,
         signature,
         firstBytesAscii: ascii
