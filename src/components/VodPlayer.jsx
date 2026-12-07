@@ -192,7 +192,8 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
         redirected: response.redirected,
         bytesRead: bytes.length,
         signature,
-        firstBytesAscii: ascii
+        firstBytesAscii: ascii,
+        errorPreview: !response.ok ? new TextDecoder().decode(bytes).slice(0, 1000) : null
       };
     } catch (error) {
       result.requests.range = { error: error?.name + ': ' + (error?.message || String(error)) };
