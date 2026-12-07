@@ -1,21 +1,22 @@
-# JOKSTREAM
+# VISTORA
 
-Mobile-first streaming interface for phones, desktop browsers, Smart TVs and Fire TV devices.
+Premium, mobile-first entertainment interface for movies, series, episodes and live TV.
 
-## Services
-- `jokstream-api`: live channel catalogue and live stream proxy.
-- `jokflix`: metadata enrichment API.
-- Vidsrc: movie and series catalogue availability and embedded playback.
+## Platform
+- Cloudflare Pages is the web application host.
+- GitHub is the source of truth and deploy pipeline.
+- Provider catalogues and media playback are served through protected server-side gateways.
+- Provider credentials and gateway tokens must remain in Cloudflare secrets and must never be exposed to browser code.
 
-The frontend only lists Vidsrc-resolved titles. TMDB metadata (through jokflix) enriches a confirmed provider title; it is not used to invent additional catalogue entries.
-
-## Local development
+## Build
 ```bash
 npm install
-npm run dev
+npm run build
 ```
 
-## Render
-This repository includes a static-site Blueprint. Build command: `npm install --no-audit --no-fund && npm run build`; publish directory: `dist`.
+The Vite production output is `dist/`.
 
-Do not commit provider credentials, private playlists, API secrets, or personal subscription URLs.
+## Security
+- Public visitors use same-origin Pages Functions endpoints only.
+- Upstream gateway credentials are stored as Pages secrets.
+- Do not commit provider credentials, private playlists, API secrets, or personal subscription URLs.
