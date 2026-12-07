@@ -25,7 +25,8 @@ export default function VodPlayer({ src, subtitles = [] }) {
 
     const start = async () => {
       if (disposed) return;
-      const source = String(src).toLowerCase();
+      const absoluteSrc = new URL(String(src), window.location.href).toString();
+      const source = absoluteSrc.toLowerCase();
       const isHls = /\\.m3u8(?:$|[?#])/.test(source);
       const isTransportStream = /\\.ts(?:$|[?#])/.test(source) || /_ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
 
@@ -36,11 +37,11 @@ export default function VodPlayer({ src, subtitles = [] }) {
         engine.on(Hls.Events.ERROR, (_event, data) => {
           if (data?.fatal) report('HLS playback error: ' + (data.details || data.type || 'unknown error'));
         });
-        engine.loadSource(src);
+        engine.loadSource(absoluteSrc);
         engine.attachMedia(video);
       } else if (isTransportStream && mpegts.isSupported()) {
         report('Loading MPEG-TS stream…');
-        engine = mpegts.createPlayer({ type: 'mpegts', isLive: false, url: src }, {
+        engine = mpegts.createPlayer({ type: 'mpegts', isLive: false, url: absoluteSrc }, {
           enableWorker: true, enableStashBuffer: true, stashInitialSize: 256 * 1024,
           lazyLoad: false, autoCleanupSourceBuffer: true
         });
@@ -52,7 +53,7 @@ export default function VodPlayer({ src, subtitles = [] }) {
         engine.load();
       } else {
         report('Using native browser playback…');
-        video.src = src;
+        video.src = absoluteSrc;
         video.load();
       }
 
