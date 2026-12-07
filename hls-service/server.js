@@ -233,5 +233,5 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, "0.0.0.0", () => {
   console.log("VISTORA HLS gateway listening on " + PORT);
   console.log("FFmpeg available: " + fs.existsSync(FFMPEG));
-  console.log("Live child gateway configured: " + Boolean(LIVE_GATEWAY_URL && LIVE_CHILD_TOKEN));
+  console.log("Live site gateway configured: " + Boolean(LIVE_GATEWAY_URL));
 });
