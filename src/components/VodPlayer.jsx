@@ -6,6 +6,10 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
   const videoRef = useRef(null);
   const engineRef = useRef(null);
   const [status, setStatus] = useState('Preparing video…');
+  const [subtitleChoice, setSubtitleChoice] = useState('off');
+  const tracks = Array.isArray(subtitles)
+    ? subtitles.filter(track => track && (track.src || track.url))
+    : [];
 
   useEffect(() => {
     const video = videoRef.current;
@@ -28,8 +32,8 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
       const absoluteSrc = new URL(String(src), window.location.href).toString();
       const source = absoluteSrc.toLowerCase();
       const ext = String(format || '').toLowerCase();
-      const isHls = ext === 'm3u8' || /\.m3u8(?:$|[?#])/.test(source);
-      const isTransportStream = ext === 'ts' || /\.ts(?:$|[?#])/.test(source) || /_ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
+      const isHls = ext === 'm3u8' || /\\.m3u8(?:$|[?#])/.test(source);
+      const isTransportStream = ext === 'ts' || /\\.ts(?:$|[?#])/.test(source) || /_ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
 
       if (isHls && Hls.isSupported()) {
         report('Loading HLS stream…');
@@ -48,13 +52,12 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
         });
         engineRef.current = engine;
         engine.on(mpegts.Events.ERROR, (type, detail, info) => {
-          report('MPEG-TS playback error: ' + [type, detail, info?.msg].filter(Boolean).join(' / '));
+          const statusCode = info?.code || info?.status || info?.response?.code;
+          report('MPEG-TS playback error: ' + [type, detail, statusCode ? 'HTTP ' + statusCode : '', info?.msg].filter(Boolean).join(' / '));
         });
         engine.attachMediaElement(video);
         engine.load();
       } else {
-        // Do not reject a source solely because of its filename extension.
-        // Some AVI/MKV files contain codecs the browser can decode natively.
         report(['avi','mkv','wmv','flv'].includes(ext)
           ? 'Trying native playback for .' + ext + '…'
           : 'Using native browser playback…');
@@ -77,7 +80,7 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
       const code = video.error?.code;
       const detail = code === 3 ? 'decoder rejected the video/audio codec' : code === 4 ? 'source format or MIME type is unsupported' : 'media request failed';
       report(['avi','mkv','wmv','flv'].includes(ext)
-        ? 'Native playback could not decode .' + ext + ' (' + detail + '). Browser-side demux/decode fallback is not active yet.'
+        ? 'Native playback could not decode .' + ext + ' (' + detail + '). A browser-side demux/decode fallback is not installed yet.'
         : 'Browser could not play this source (' + detail + ').');
     };
     video.addEventListener('playing', onPlaying);
@@ -96,16 +99,39 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
     };
   }, [src, format]);
 
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video?.textTracks) return;
+    Array.from(video.textTracks).forEach((track, index) => {
+      track.mode = subtitleChoice !== 'off' && index === Number(subtitleChoice) ? 'showing' : 'disabled';
+    });
+  }, [subtitleChoice, tracks.length, src]);
+
   return (
     <div className="vod-player">
       <video ref={videoRef} controls playsInline preload="metadata">
-        {subtitles.filter(track => track && (track.src || track.url)).map((track, index) => (
+        {tracks.map((track, index) => (
           <track key={track.id || index} kind="subtitles" src={track.src || track.url}
             srcLang={track.language || track.srclang || 'und'}
             label={track.label || track.language || 'Subtitle ' + (index + 1)}
             default={!!track.default} />
         ))}
       </video>
+      {tracks.length > 0 ? (
+        <label className="vod-subtitle-picker">
+          <span>Subtitles</span>
+          <select value={subtitleChoice} onChange={event => setSubtitleChoice(event.target.value)} aria-label="Subtitle language">
+            <option value="off">Off</option>
+            {tracks.map((track, index) => (
+              <option key={track.id || index} value={String(index)}>
+                {track.label || track.language || 'Subtitle ' + (index + 1)}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <p className="vod-subtitle-empty">No subtitle tracks were supplied for this title.</p>
+      )}
       <p className="vod-player-status" role="status">{status}</p>
     </div>
   );
