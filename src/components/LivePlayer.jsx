@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import mpegts from 'mpegts.js';
 import './LivePlayer.css';
 
-const AUDIO_RELAY = 'https://jokstream-audio-relay.onrender.com';
+const AUDIO_RELAY = '/api/live';
 
 /**
  * Live-TV player.
@@ -19,7 +19,7 @@ export default function LivePlayer({ channel, onStatus }) {
     const video = videoRef.current;
     if (!video || !channel?.id) return undefined;
     let disposed = false;
-    const url = AUDIO_RELAY + '/audio/live/' + encodeURIComponent(channel.id) + '.ts';
+    const url = AUDIO_RELAY + '/stream/' + encodeURIComponent(channel.id) + '.ts';
 
     const report = message => {
       if (disposed) return;
