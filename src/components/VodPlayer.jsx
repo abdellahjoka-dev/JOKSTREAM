@@ -24,21 +24,10 @@ export default function VodPlayer({ src, subtitles = [] }) {
     const report = value => { if (!disposed) setStatus(value); };
 
     const start = async () => {
-      let contentType = '';
-      try {
-        const response = await fetch(src, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' });
-        contentType = (response.headers.get('content-type') || '').toLowerCase();
-        if (!response.ok) {
-          report('Video source returned HTTP ' + response.status + '.');
-          return;
-        }
-      } catch {
-        report('Could not inspect the video source. Trying browser playback…');
-      }
       if (disposed) return;
-
-      const isHls = /mpegurl|\.m3u8/i.test(contentType + ' ' + src);
-      const isTransportStream = /mp2t|mpegts|\.ts(?:$|\?)/i.test(contentType + ' ' + src);
+      const source = String(src).toLowerCase();
+      const isHls = /\\.m3u8(?:$|[?#])/.test(source);
+      const isTransportStream = /\\.ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
 
       if (isHls && Hls.isSupported()) {
         report('Loading HLS stream…');
@@ -62,11 +51,7 @@ export default function VodPlayer({ src, subtitles = [] }) {
         engine.attachMediaElement(video);
         engine.load();
       } else {
-        if (/matroska|x-matroska/i.test(contentType) || /\.mkv(?:$|\?)/i.test(src)) {
-          report('The provider returned MKV. This browser may not support this container; a compatible MP4 or HLS source is required.');
-        } else {
-          report('Using native browser playback…');
-        }
+        report('Using native browser playback…');
         video.src = src;
         video.load();
       }
