@@ -28,8 +28,8 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
       const absoluteSrc = new URL(String(src), window.location.href).toString();
       const source = absoluteSrc.toLowerCase();
       const ext = String(format || '').toLowerCase();
-      const isHls = ext === 'm3u8' || /\\.m3u8(?:$|[?#])/.test(source);
-      const isTransportStream = ext === 'ts' || /\\.ts(?:$|[?#])/.test(source) || /_ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
+      const isHls = ext === 'm3u8' || /\.m3u8(?:$|[?#])/.test(source);
+      const isTransportStream = ext === 'ts' || /\.ts(?:$|[?#])/.test(source) || /_ts(?:$|[?#])/.test(source) || /mpegts/.test(source);
 
       if (isHls && Hls.isSupported()) {
         report('Loading HLS stream…');
@@ -52,11 +52,12 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
         });
         engine.attachMediaElement(video);
         engine.load();
-      } else if (['mkv','avi','wmv','flv'].includes(ext)) {
-        report('Provider format .' + ext + ' is not reliably supported by Android/Chrome. This source needs server-side remux/transcoding to HLS or MP4.');
-        return;
       } else {
-        report('Using native browser playback…');
+        // Do not reject a source solely because of its filename extension.
+        // Some AVI/MKV files contain codecs the browser can decode natively.
+        report(['avi','mkv','wmv','flv'].includes(ext)
+          ? 'Trying native playback for .' + ext + '…'
+          : 'Using native browser playback…');
         video.src = absoluteSrc;
         video.load();
       }
@@ -71,7 +72,14 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
 
     const onPlaying = () => report('Playing');
     const onWaiting = () => report('Buffering…');
-    const onError = () => report(/_mkv(?:$|[?#])|\\.mkv(?:$|[?#])/.test(String(src).toLowerCase()) ? 'Provider supplied MKV; this browser may not decode MKV. Try an MP4 source.' : 'Browser could not decode this provider video format.');
+    const onError = () => {
+      const ext = String(format || '').toLowerCase();
+      const code = video.error?.code;
+      const detail = code === 3 ? 'decoder rejected the video/audio codec' : code === 4 ? 'source format or MIME type is unsupported' : 'media request failed';
+      report(['avi','mkv','wmv','flv'].includes(ext)
+        ? 'Native playback could not decode .' + ext + ' (' + detail + '). Browser-side demux/decode fallback is not active yet.'
+        : 'Browser could not play this source (' + detail + ').');
+    };
     video.addEventListener('playing', onPlaying);
     video.addEventListener('waiting', onWaiting);
     video.addEventListener('error', onError);
@@ -86,7 +94,7 @@ export default function VodPlayer({ src, format = '', subtitles = [] }) {
       video.removeAttribute('src');
       video.load();
     };
-  }, [src]);
+  }, [src, format]);
 
   return (
     <div className="vod-player">
