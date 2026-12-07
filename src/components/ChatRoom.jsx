@@ -10,15 +10,15 @@ const EMOJIS = ['😀','😂','😍','🔥','❤️','👏','⚽','🏆','🥅',
 
 function getSessionId(){
   try{
-    let id=sessionStorage.getItem('jokstream_chat_session');
-    if(!id){id=crypto.randomUUID?.()||('s-'+Date.now()+'-'+Math.random().toString(36).slice(2));sessionStorage.setItem('jokstream_chat_session',id);}
+    let id=sessionStorage.getItem('vistora_chat_session');
+    if(!id){id=crypto.randomUUID?.()||('s-'+Date.now()+'-'+Math.random().toString(36).slice(2));sessionStorage.setItem('vistora_chat_session',id);}
     return id;
   }catch{return crypto.randomUUID?.()||('s-'+Date.now()+'-'+Math.random().toString(36).slice(2));}
 }
 
 export default function ChatRoom({roomKey,title,roomKind='channel'}){
   const [open,setOpen]=useState(true);
-  const [nickname,setNickname]=useState(()=>{try{return localStorage.getItem('jokstream_chat_nickname')||'';}catch{return '';}});
+  const [nickname,setNickname]=useState(()=>{try{return localStorage.getItem('vistora_chat_nickname')||'';}catch{return '';}});
   const [draft,setDraft]=useState('');
   const [messages,setMessages]=useState([]);
   const [viewers,setViewers]=useState(0);
@@ -48,7 +48,7 @@ export default function ChatRoom({roomKey,title,roomKind='channel'}){
       if(loadError)throw loadError;
       if(cancelled)return;
       setMessages((initial||[]).reverse());
-      channel=supabase.channel('jokchat:'+roomKey,{config:{presence:{key:sessionId}}});
+      channel=supabase.channel('vistora-chat:'+roomKey,{config:{presence:{key:sessionId}}});
       channelRef.current=channel;
       channel.on('postgres_changes',{
         event:'INSERT',schema:'public',table:'chat_messages',filter:'room_id=eq.'+rid
@@ -91,7 +91,7 @@ export default function ChatRoom({roomKey,title,roomKind='channel'}){
   const saveNickname=value=>{
     const clean=value.trim().slice(0,24);
     setNickname(clean);
-    try{localStorage.setItem('jokstream_chat_nickname',clean);}catch{}
+    try{localStorage.setItem('vistora_chat_nickname',clean);}catch{}
   };
   const send=async()=>{
     const body=draft.trim();
