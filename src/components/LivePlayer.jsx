@@ -282,7 +282,7 @@ export default function LivePlayer({ channel, onStatus }) {
       } catch (error) {
         if (!disposed) {
           record('hls-setup-failed', { error: error?.name || 'Error', message: error?.message || String(error) });
-          startMpegtsFallback('HLS setup failed: '
+          startMpegtsFallback('HLS setup failed: ' +
             (error?.message || 'unknown error') + '.');
         }
       }
